@@ -192,7 +192,11 @@ when testing it there.
   - `elbowThrough()` draws right angles through bend points;
     `splinePieces()` draws curves through them (Catmull-Rom).
   - `pathD()` turns a geometry into SVG path text.
-  - `tipDir()` and `arrowHead()` draw the arrowheads.
+  - `tipDir()` and `arrowHead()` draw the arrowheads. On curves ('curve' and
+    'spline') `trimEnd()` aims the head from the point one head-length back
+    along the curve (so it lines up with the visible line, not the tangent at
+    the tip) and cuts the curve there with de Casteljau; `bezAt()` evaluates a
+    cubic.
   - `midPoint()` places the label.
 - **Diamond letters:** `ynPos()` gives each corner's letter spot, `ynSVG()`
   draws them (and, while one is dragged, the four drop targets).
@@ -241,6 +245,7 @@ when testing it there.
     shape body; moving a line's end to another dot on the same shape
   - dropping a line's end on the bottom, top or right part of a shape's body
     (real mouse and scripted) sets that side; the middle resets to Best side
+  - arrowheads on curved lines and splines lining up with the line (zoomed in)
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload

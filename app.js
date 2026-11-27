@@ -462,6 +462,31 @@ function tipDir(pts, atEnd) {
 	return [1, 0];
 }
 
+// A point on a cubic Bezier [a, b, c, d] at t.
+function bezAt(q, t) {
+	const m = 1 - t;
+	return [0, 1].map(k => m * m * m * q[0][k] + 3 * m * m * t * q[1][k] + 3 * m * t * t * q[2][k] + t * t * t * q[3][k]);
+}
+// For a head at the end of the cubic q: the direction from the point one head-length back
+// along the curve to the tip, and the part of q that stops a little inside the head.
+function trimEnd(q) {
+	const tip = q[3], far = Math.hypot(tip[0] - q[0][0], tip[1] - q[0][1]);
+	if (far < ARROW * 1.5) return {u: tipDir(q, true), piece: q};
+	const tAt = len => {   // the t where the curve is len away from the tip (searching from the tip)
+		let lo = 0, hi = 1;
+		for (let i = 0; i < 30; i++) {
+			const mid = (lo + hi) / 2, p = bezAt(q, mid);
+			if (Math.hypot(tip[0] - p[0], tip[1] - p[1]) > len) lo = mid; else hi = mid;
+		}
+		return lo;
+	};
+	const base = bezAt(q, tAt(ARROW)), dx = tip[0] - base[0], dy = tip[1] - base[1], n = Math.hypot(dx, dy) || 1;
+	// Split q at t with de Casteljau and keep the first part.
+	const t = tAt(ARROW - 2), lerp = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+	const ab = lerp(q[0], q[1]), bc = lerp(q[1], q[2]), cd = lerp(q[2], q[3]), abc = lerp(ab, bc), bcd = lerp(bc, cd);
+	return {u: [dx / n, dy / n], piece: [q[0], ab, abc, lerp(abc, bcd)]};
+}
+
 function arrowHead(tip, u, kind, col) {
 	const bx = tip[0] - u[0] * ARROW, by = tip[1] - u[1] * ARROW, nx = -u[1] * ARROW * .5, ny = u[0] * ARROW * .5;
 	const a = `${r1(bx + nx)},${r1(by + ny)}`, b = `${r1(bx - nx)},${r1(by - ny)}`, t = `${r1(tip[0])},${r1(tip[1])}`;
@@ -599,18 +624,36 @@ function linkSVG(l, isSel, forExport) {
 	if (!g) return '';
 	if (!forExport && drag && drag.kind === 'reend' && drag.id === l.id && drag.moved) return '';   // drawn as a dashed line instead
 	const col = esc(l.color || '#475569');
-	const pts = g.pts.map(p => p.slice());
-	let heads = '';
-	const ue = tipDir(pts, true), us = tipDir(pts, false);
-	if (l.end && l.end !== 'none') {
-		heads += arrowHead(pts[pts.length - 1], ue, l.end, col);
-		if (l.end === 'arrow') { const t = pts[pts.length - 1]; pts[pts.length - 1] = [t[0] - ue[0] * (ARROW - 2), t[1] - ue[1] * (ARROW - 2)]; }
+	let heads = '', d;
+	if (g.kind === 'curve' || g.kind === 'spline') {
+		// Curves: aim each head from the point one head-length back along the curve, and cut the
+		// curve there, so the head lines up with the part of the line you can see.
+		const pieces = g.kind === 'curve' ? [g.pts.map(p => p.slice())] : splinePieces(g.pts);
+		if (l.end && l.end !== 'none') {
+			const k = pieces.length - 1, r = trimEnd(pieces[k]);
+			heads += arrowHead(pieces[k][3], r.u, l.end, col);
+			if (l.end === 'arrow') pieces[k] = r.piece;
+		}
+		if (l.start && l.start !== 'none') {
+			const r = trimEnd(pieces[0].slice().reverse());
+			heads += arrowHead(pieces[0][0], r.u, l.start, col);
+			if (l.start === 'arrow') pieces[0] = r.piece.reverse();
+		}
+		const P2 = p => r1(p[0]) + ',' + r1(p[1]);
+		d = 'M' + P2(pieces[0][0]) + pieces.map(q => ` C${P2(q[1])} ${P2(q[2])} ${P2(q[3])}`).join('');
+	} else {
+		const pts = g.pts.map(p => p.slice());
+		const ue = tipDir(pts, true), us = tipDir(pts, false);
+		if (l.end && l.end !== 'none') {
+			heads += arrowHead(pts[pts.length - 1], ue, l.end, col);
+			if (l.end === 'arrow') { const t = pts[pts.length - 1]; pts[pts.length - 1] = [t[0] - ue[0] * (ARROW - 2), t[1] - ue[1] * (ARROW - 2)]; }
+		}
+		if (l.start && l.start !== 'none') {
+			heads += arrowHead(pts[0], us, l.start, col);
+			if (l.start === 'arrow') { const t = pts[0]; pts[0] = [t[0] - us[0] * (ARROW - 2), t[1] - us[1] * (ARROW - 2)]; }
+		}
+		d = pathD(g.kind, pts);
 	}
-	if (l.start && l.start !== 'none') {
-		heads += arrowHead(pts[0], us, l.start, col);
-		if (l.start === 'arrow') { const t = pts[0]; pts[0] = [t[0] - us[0] * (ARROW - 2), t[1] - us[1] * (ARROW - 2)]; }
-	}
-	const d = pathD(g.kind, pts);
 	let h = '';
 	if (isSel && !forExport) h += `<path d="${d}" fill="none" stroke="#2563eb" stroke-width="7" opacity=".25" stroke-linecap="round"/>`;
 	h += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${+l.width || 1.6}"${l.dashed ? ' stroke-dasharray="6 4"' : ''} stroke-linejoin="round"/>` + heads;
