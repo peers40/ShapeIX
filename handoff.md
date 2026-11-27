@@ -57,6 +57,12 @@ when testing it there.
     bottom or left) the line uses at each end; "Best side" lets the router
     choose. They apply to every route style, with or without bend points.
     Reverse direction swaps them along with the ends.
+  - The blue dots set them too. A new line leaves by the side of the dot it
+    was dragged from. Dropped on a dot of the other shape, it arrives by that
+    side; dropped on the shape's body, it uses Best side. While dragging, the
+    target shape gets a green outline and a dot under the pointer a green ring.
+    Dragging a line's end square onto a dot does the same, also on the shape it
+    is already attached to (to change only the side).
   - Bend points: select a line and drag one of its small rings to bend it
     there. A filled dot is a bend point: drag it, or double-click it to remove
     it. "Automatic route" in the panel removes them all. On a right-angle line
@@ -211,8 +217,10 @@ when testing it there.
   `move` (with `copy` when Ctrl was held: `copyForDrag()` makes the copies on
   the first move), `resize`, `link` (dragging from a port), `box`
   (rubber-band selection), `bend` (moving or adding a bend point), `reend`
-  (dragging a line's end to another shape; the target is found by position
-  with `shapeAt()`) and `yn` (moving a diamond's letter).
+  (dragging a line's end to another shape) and `yn` (moving a diamond's
+  letter). `link` and `reend` find what they are over with `dropTarget()`: a
+  blue dot (`data-port` plus `data-side`) first, else the shape whose box holds
+  the point (`shapeAt()`); `targetMark()` draws the green outline and ring.
 
 ## State at handoff
 
@@ -225,6 +233,8 @@ when testing it there.
   - dragging a line's end to another shape, the refusals, and undo
   - every pair of chosen sides with each route style, with and without bend
     points (ends land on the chosen sides, right angles stay square)
+  - drawing a line from one dot to another dot with the real mouse, and to a
+    shape body; moving a line's end to another dot on the same shape
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload
@@ -249,8 +259,6 @@ when testing it there.
 
 - Lines that keep apart (two lines on the same side of a shape share its
   middle point now).
-- Pick a side by dragging from that side's blue dot, or by where a line's end
-  is dropped.
 - Bold or coloured single items, and a header icon or emoji.
 - Groups or frames (a big labelled box that moves what is inside it).
 - Several pages in one file; a list of recently opened files.

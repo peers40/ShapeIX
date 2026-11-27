@@ -586,9 +586,9 @@ function shapeSVG(s, L, isSel, forExport) {
 		h = `<rect x="${s.x - 5}" y="${s.y - 5}" width="${r1(L.W + 10)}" height="${r1(L.H + 10)}" rx="6" fill="none" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4 3"/>` + h;
 		h += `<rect data-handle="${s.id}" class="handle" x="${r1(s.x + L.W - 1)}" y="${r1(s.y + L.H - 1)}" width="9" height="9" rx="2"/>`;
 	}
-	for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+	for (const [side, dx, dy] of [['top', 0, -1], ['right', 1, 0], ['bottom', 0, 1], ['left', -1, 0]]) {
 		const p = rayHit(s, L, dx, dy);
-		h += `<circle class="port" data-port="${s.id}" cx="${r1(p[0] + dx * 9)}" cy="${r1(p[1] + dy * 9)}" r="5.5"/>`;
+		h += `<circle class="port" data-port="${s.id}" data-side="${side}" cx="${r1(p[0] + dx * 9)}" cy="${r1(p[1] + dy * 9)}" r="5.5"/>`;
 	}
 	h += ynSVG(s, L, false);
 	return `<g data-shape="${s.id}" class="${isSel ? 'sel' : ''}">${h}</g>`;
@@ -960,6 +960,22 @@ function shapeAt(w) {
 	return null;
 }
 
+// What a line end is over: a shape's blue dot (which also names a side) or a shape's body.
+function dropTarget(e, w) {
+	const el = document.elementFromPoint(e.clientX, e.clientY), port = el && el.closest && el.closest('[data-port]');
+	if (port) return {id: port.dataset.port, side: port.dataset.side, at: [+port.getAttribute('cx'), +port.getAttribute('cy')]};
+	const id = shapeAt(w);
+	return id ? {id, side: null} : null;
+}
+
+// Green outline for the shape a line end would attach to, plus a ring on the dot if it is over one.
+function targetMark(tg) {
+	const s = byId(tg.id), L = LAY.get(tg.id);
+	let h = `<rect x="${s.x - 6}" y="${s.y - 6}" width="${r1(L.W + 12)}" height="${r1(L.H + 12)}" rx="7" fill="none" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
+	if (tg.at) h += `<circle cx="${r1(tg.at[0])}" cy="${r1(tg.at[1])}" r="8" fill="rgba(22,163,74,.25)" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
+	return h;
+}
+
 const snapV = v => snapOn ? Math.round(v / GRID) * GRID : Math.round(v);
 
 // The board is redrawn on every press, so the browser never sees a whole click on one element
@@ -979,9 +995,9 @@ canvas.addEventListener('pointerdown', e => {
 	} else if (e.button !== 0) {
 		return;
 	} else if (t.closest('[data-port]')) {
-		const id = t.closest('[data-port]').dataset.port, s = byId(id), L = LAY.get(id);
-		const p = [s.x + L.W / 2, s.y + L.H / 2];
-		drag = {kind: 'link', from: id, x0: p[0], y0: p[1], x: w.x, y: w.y};
+		// The line leaves from the side whose dot was dragged.
+		const el = t.closest('[data-port]'), id = el.dataset.port;
+		drag = {kind: 'link', from: id, side: el.dataset.side || 'auto', x0: +el.getAttribute('cx'), y0: +el.getAttribute('cy'), x: w.x, y: w.y};
 	} else if (t.closest('[data-handle]')) {
 		const id = t.closest('[data-handle]').dataset.handle, L = LAY.get(id);
 		drag = {kind: 'resize', id, before: snap(), sx: w.x, sy: w.y, w0: L.W, h0: L.H, minH0: byId(id).minH || 0};
@@ -1049,13 +1065,10 @@ canvas.addEventListener('pointermove', e => {
 	} else if (drag.kind === 'reend') {
 		if (!drag.moved && Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z < 3) return;
 		drag.moved = true;
-		const l = byId(drag.id), to = shapeAt(w);
+		const l = byId(drag.id), tg = dropTarget(e, w);
 		const other = l && (drag.which === 'from' ? l.to : l.from);
 		temp = `<line x1="${r1(drag.fx)}" y1="${r1(drag.fy)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
-		if (to && to !== other) {
-			const s = byId(to), L = LAY.get(to);
-			temp += `<rect x="${s.x - 6}" y="${s.y - 6}" width="${r1(L.W + 12)}" height="${r1(L.H + 12)}" rx="7" fill="none" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
-		}
+		if (tg && tg.id !== other) temp += targetMark(tg);
 	} else if (drag.kind === 'yn') {
 		drag.x = w.x; drag.y = w.y;
 		if (Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z > 3) drag.moved = true;
@@ -1079,6 +1092,8 @@ canvas.addEventListener('pointermove', e => {
 	} else if (drag.kind === 'link') {
 		drag.x = w.x; drag.y = w.y;
 		temp = `<line x1="${r1(drag.x0)}" y1="${r1(drag.y0)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
+		const tg = dropTarget(e, w);
+		if (tg && tg.id !== drag.from) temp += targetMark(tg);
 	} else if (drag.kind === 'box') {
 		drag.x1 = w.x; drag.y1 = w.y;
 		const x = Math.min(drag.x0, w.x), y = Math.min(drag.y0, w.y), bw = Math.abs(w.x - drag.x0), bh = Math.abs(w.y - drag.y0);
@@ -1102,13 +1117,17 @@ canvas.addEventListener('pointerup', e => {
 	if (d.kind === 'move' && !d.moved && d.toggleOff) { sel.delete(d.toggleOff); renderPanel(); }
 	if (d.kind === 'bend' && d.moved) { pushUndo(d.before); renderPanel(); }
 	if (d.kind === 'reend' && d.moved) {
-		// Dropped on a shape: that end of the line now attaches there. Anywhere else: nothing changes.
-		const l = byId(d.id), to = shapeAt(toWorld(e));
-		if (l && to && to !== l[d.which]) {
+		// Dropped on a shape: that end of the line now attaches there. On one of its blue dots, it
+		// also uses that side; on the body, the best side. Anywhere else: nothing changes.
+		const l = byId(d.id), tg = dropTarget(e, toWorld(e)), sideKey = d.which === 'from' ? 'fromSide' : 'toSide';
+		const to = tg && tg.id;
+		if (l && to === l[d.which]) {
+			if (tg.side && tg.side !== l[sideKey]) { change(() => { l[sideKey] = tg.side; }); renderPanel(); }
+		} else if (l && to) {
 			const nf = d.which === 'from' ? to : l.from, nt = d.which === 'to' ? to : l.to;
 			if (nf === nt) toast('A line can\'t start and end on the same shape.');
 			else if (doc.links.some(o => o !== l && o.from === nf && o.to === nt)) toast('Those two are already connected.');
-			else { change(() => { l[d.which] = to; }); renderPanel(); }
+			else { change(() => { l[d.which] = to; l[sideKey] = tg.side || 'auto'; }); renderPanel(); }
 		}
 	}
 	if (d.kind === 'yn' && d.moved) {
@@ -1128,13 +1147,12 @@ canvas.addEventListener('pointerup', e => {
 	if (d.kind === 'resize') { pushUndo(d.before); renderPanel(); }
 	if (d.kind === 'box') renderPanel();
 	if (d.kind === 'link') {
-		const el = document.elementFromPoint(e.clientX, e.clientY);
-		const target = el && el.closest && el.closest('[data-shape]');
-		const to = target ? target.dataset.shape : null;
+		// Leaves by the side of the dot it was dragged from; arrives by the dot it was dropped on, if any.
+		const tg = dropTarget(e, toWorld(e)), to = tg && tg.id;
 		if (to && to !== d.from) {
 			if (doc.links.some(l => l.from === d.from && l.to === to)) toast('Those two are already connected.');
 			else {
-				const l = newLink(d.from, to);
+				const l = Object.assign(newLink(d.from, to), {fromSide: d.side, toSide: tg.side || 'auto'});
 				change(() => doc.links.push(l));
 				sel = new Set([l.id]); renderPanel();
 			}
@@ -1264,7 +1282,7 @@ function renderPanel() {
 	h += `<div class="sec"><h2>How to</h2><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
-		<li>Drag a blue <b>●</b> onto another shape to connect them. Lines go around shapes; select one and drag its small rings to bend it, or drag an end square onto another shape to reconnect it.</li>
+		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Lines go around shapes; select one and drag its small rings to bend it, or drag an end square onto another shape to reconnect it.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>
