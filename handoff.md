@@ -53,6 +53,10 @@ when testing it there.
   - Routes: straight, right angles, or curved.
   - Right-angle and curved lines go around other shapes by themselves.
     Straight lines go straight across.
+  - "Leaves from" and "Arrives at" in the panel pick the side (top, right,
+    bottom or left) the line uses at each end; "Best side" lets the router
+    choose. They apply to every route style, with or without bend points.
+    Reverse direction swaps them along with the ends.
   - Bend points: select a line and drag one of its small rings to bend it
     there. A filled dot is a bend point: drag it, or double-click it to remove
     it. "Automatic route" in the panel removes them all. On a right-angle line
@@ -127,7 +131,7 @@ when testing it there.
 	"links": [
 		{"id": "l1", "from": "sa", "to": "sb", "style": "elbow", "start": "none", "end": "arrow",
 		 "dashed": false, "label": "places", "color": "#475569", "width": 1.6,
-		 "pts": [[250, -60]]}
+		 "pts": [[250, -60]], "fromSide": "auto", "toSide": "top"}
 	]
 }
 ```
@@ -135,7 +139,9 @@ when testing it there.
 - `yn` gives the corner (`top`, `right`, `bottom` or `left`) of the Y and
   the N. Every shape has it, but only diamonds draw it.
 - `pts` are the bend points in drawing coordinates; empty means an automatic
-  route. Older files without these fields load fine.
+  route.
+- `fromSide` and `toSide` are `auto`, `top`, `right`, `bottom` or `left`.
+- Older files without these fields load fine.
 
 - `type` is one of `rect`, `round`, `ellipse`, `circle`, `diamond`,
   `hexagon`, `parallelogram`, `cylinder`, `note` or `text`.
@@ -171,6 +177,10 @@ when testing it there.
     may pass shapes no closer than `PAD` (6 px). If it finds nothing it falls
     back to `simpleElbow()`. A render of 60 shapes and 60 lines takes about
     9 ms.
+  - Chosen sides: `SIDES` maps side names to the indices of `DIRS`, and
+    `sidePt()` gives the middle of a side. `autoRoute()` and `simpleElbow()`
+    take the side index of each end (or -1 for any); `elbowThrough()` steps
+    out of a side first when the next point is behind or beside it.
   - `elbowThrough()` draws right angles through bend points;
     `splinePieces()` draws curves through them (Catmull-Rom).
   - `pathD()` turns a geometry into SVG path text.
@@ -213,6 +223,8 @@ when testing it there.
   - lines going around a shape placed between two others
   - adding, moving and removing bend points
   - dragging a line's end to another shape, the refusals, and undo
+  - every pair of chosen sides with each route style, with and without bend
+    points (ends land on the chosen sides, right angles stay square)
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload
@@ -235,7 +247,10 @@ when testing it there.
 
 ## Ideas for next steps
 
-- A choice of which side a connection leaves from; lines that keep apart.
+- Lines that keep apart (two lines on the same side of a shape share its
+  middle point now).
+- Pick a side by dragging from that side's blue dot, or by where a line's end
+  is dropped.
 - Bold or coloured single items, and a header icon or emoji.
 - Groups or frames (a big labelled box that moves what is inside it).
 - Several pages in one file; a list of recently opened files.

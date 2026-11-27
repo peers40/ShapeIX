@@ -52,6 +52,8 @@ const UI_STORE = 'drawtool.ui';
 const ui = Object.assign({panel: true, side: 'right'}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
 const CORNERS = ['top', 'right', 'bottom', 'left'];
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // right, down, left, up
+const SIDES = ['right', 'bottom', 'left', 'top']; // the side each of DIRS points out of
+const SIDE_NAMES = ['auto', 'top', 'right', 'bottom', 'left'];
 const MARGIN = 18;              // how far routed lines keep from shapes
 const PAD = 6;                  // how close a routed line may pass a shape
 const BEND = 24;                // route cost of one corner, in px
@@ -83,7 +85,7 @@ function newShape(type, x, y, colorIndex = lastColor) {
 }
 
 function newLink(from, to) {
-	return {id: uid('l'), from, to, style: lastLinkStyle, start: 'none', end: 'arrow', dashed: false, label: '', color: '#475569', width: 1.6, pts: []};
+	return {id: uid('l'), from, to, style: lastLinkStyle, start: 'none', end: 'arrow', dashed: false, label: '', color: '#475569', width: 1.6, pts: [], fromSide: 'auto', toSide: 'auto'};
 }
 
 // ---------- text layout ----------
@@ -206,7 +208,7 @@ function simplify(pts) {
 // A* over a sparse grid made of the shapes' edges (kept MARGIN away), their centres and the
 // channels halfway between the two shapes. A state is a grid point plus the direction of travel,
 // so corners can cost extra (BEND) and the line leaves and enters a shape straight on.
-function autoRoute(a, LA, b, LB) {
+function autoRoute(a, LA, b, LB, ka0 = -1, kb0 = -1) {
 	if (doc.shapes.length > 150) return null;
 	const boxes = doc.shapes.map(s => { const L = LAY.get(s.id); return [s.x - PAD, s.y - PAD, s.x + L.W + PAD, s.y + L.H + PAD]; });
 	const xs = new Set(), ys = new Set();
@@ -242,6 +244,7 @@ function autoRoute(a, LA, b, LB) {
 	};
 	const goals = new Map();   // node -> [side of b]
 	for (let k = 0; k < 4; k++) {
+		if (kb0 >= 0 && k !== kb0) continue;
 		const n = sideNode(b, LB, k);
 		if (inside(X[n / ny | 0], Y[n % ny])) continue;
 		if (!goals.has(n)) goals.set(n, []);
@@ -263,6 +266,7 @@ function autoRoute(a, LA, b, LB) {
 	};
 	const relax = (s, c, from, f) => { if (c < (cost.has(s) ? cost.get(s) : Infinity)) { cost.set(s, c); parent.set(s, from); push(f, s); } };
 	for (let k = 0; k < 4; k++) {
+		if (ka0 >= 0 && k !== ka0) continue;
 		const n = sideNode(a, LA, k);
 		if (inside(X[n / ny | 0], Y[n % ny])) continue;
 		relax(n * 4 + k, MARGIN, -1 - k, MARGIN + h(n));
@@ -297,28 +301,46 @@ function autoRoute(a, LA, b, LB) {
 	return simplify(out.reverse());
 }
 
-// The plain two-corner route, used when no way around the shapes is found.
-function simpleElbow(a, LA, b, LB) {
+// The point in the middle of side k (index into DIRS / SIDES) of a shape.
+const sidePt = (s, L, k) => rayHit(s, L, DIRS[k][0], DIRS[k][1]);
+const sideOf = name => SIDES.indexOf(name);   // -1 for 'auto'
+// Is point p at least a margin out in front of side k, whose middle is q?
+const ahead = (p, q, k) => (p[0] - q[0]) * DIRS[k][0] + (p[1] - q[1]) * DIRS[k][1] > MARGIN;
+
+// The plain route, used when no way around the shapes is found. ka/kb: chosen sides or -1.
+function simpleElbow(a, LA, b, LB, ka = -1, kb = -1) {
 	const ca = centre(a, LA), cb = centre(b, LB), dx = cb[0] - ca[0], dy = cb[1] - ca[1];
 	const horiz = Math.abs(dx) >= Math.abs(dy);
-	const sx = horiz ? (Math.sign(dx) || 1) : 0, sy = horiz ? 0 : (Math.sign(dy) || 1);
-	const p1 = rayHit(a, LA, sx, sy), p2 = rayHit(b, LB, -sx, -sy);
-	if (horiz) { const mx = (p1[0] + p2[0]) / 2; return simplify([p1, [mx, p1[1]], [mx, p2[1]], p2]); }
-	const my = (p1[1] + p2[1]) / 2;
-	return simplify([p1, [p1[0], my], [p2[0], my], p2]);
+	const autoA = horiz ? (dx >= 0 ? 0 : 2) : (dy >= 0 ? 1 : 3), autoB = (autoA + 2) % 4;
+	if (ka < 0) ka = autoA;
+	if (kb < 0) kb = autoB;
+	const p1 = sidePt(a, LA, ka), p2 = sidePt(b, LB, kb);
+	if (ka === autoA && kb === autoB) {
+		if (horiz) { const mx = (p1[0] + p2[0]) / 2; return simplify([p1, [mx, p1[1]], [mx, p2[1]], p2]); }
+		const my = (p1[1] + p2[1]) / 2;
+		return simplify([p1, [p1[0], my], [p2[0], my], p2]);
+	}
+	// Step out of each chosen side, then join the two with one corner.
+	const s1 = [p1[0] + DIRS[ka][0] * MARGIN, p1[1] + DIRS[ka][1] * MARGIN], s2 = [p2[0] + DIRS[kb][0] * MARGIN, p2[1] + DIRS[kb][1] * MARGIN];
+	return simplify([p1, s1, ka % 2 === 0 ? [s2[0], s1[1]] : [s1[0], s2[1]], s2, p2]);
 }
 
 // Right angles through the user's bend points. Each leg keeps going along the axis it
 // arrived on, then turns once. legs[i] tells which bend-point gap drawn segment i belongs to.
-function elbowThrough(a, LA, b, LB, bends) {
+// ka/kb: the sides the line must leave a and enter b by, or -1 to pick the side facing the bends.
+function elbowThrough(a, LA, b, LB, bends, ka = -1, kb = -1) {
 	const ca = centre(a, LA), cb = centre(b, LB), first = bends[0], last = bends[bends.length - 1];
-	const ex = first[0] - ca[0], ey = first[1] - ca[1];
-	let horiz = Math.abs(ex) >= Math.abs(ey);
-	const p0 = horiz ? rayHit(a, LA, Math.sign(ex) || 1, 0) : rayHit(a, LA, 0, Math.sign(ey) || 1);
-	const fx = cb[0] - last[0], fy = cb[1] - last[1], endHoriz = Math.abs(fx) >= Math.abs(fy);
-	const pn = endHoriz ? rayHit(b, LB, -(Math.sign(fx) || 1), 0) : rayHit(b, LB, 0, -(Math.sign(fy) || 1));
+	if (ka < 0) { const ex = first[0] - ca[0], ey = first[1] - ca[1]; ka = Math.abs(ex) >= Math.abs(ey) ? (ex >= 0 ? 0 : 2) : (ey >= 0 ? 1 : 3); }
+	if (kb < 0) { const fx = last[0] - cb[0], fy = last[1] - cb[1]; kb = Math.abs(fx) >= Math.abs(fy) ? (fx >= 0 ? 0 : 2) : (fy >= 0 ? 1 : 3); }
+	const p0 = sidePt(a, LA, ka), pn = sidePt(b, LB, kb), endHoriz = kb % 2 === 0;
+	let horiz = ka % 2 === 0;
 	const pts = [p0], legs = [];
 	let cur = p0;
+	if (!ahead(first, p0, ka)) {
+		// The first bend is behind or beside that side: step out, then turn.
+		cur = [p0[0] + DIRS[ka][0] * MARGIN, p0[1] + DIRS[ka][1] * MARGIN];
+		pts.push(cur); legs.push(0); horiz = !horiz;
+	}
 	const go = (t, leg) => {
 		if (Math.abs(t[0] - cur[0]) > .5 && Math.abs(t[1] - cur[1]) > .5) {
 			pts.push(horiz ? [t[0], cur[1]] : [cur[0], t[1]]); legs.push(leg);
@@ -327,10 +349,19 @@ function elbowThrough(a, LA, b, LB, bends) {
 		pts.push(t); legs.push(leg); cur = t;
 	};
 	bends.forEach((p, i) => go(p, i));
-	// Arrive at b along the axis that faces it.
-	if (Math.abs(pn[0] - cur[0]) > .5 && Math.abs(pn[1] - cur[1]) > .5) { pts.push(endHoriz ? [cur[0], pn[1]] : [pn[0], cur[1]]); legs.push(bends.length); }
-	pts.push(pn); legs.push(bends.length);
-	return {pts, legs};
+	// Arrive at b straight into its side; from behind or beside, come round to a point just in front of it.
+	const n = bends.length;
+	if (!ahead(cur, pn, kb)) {
+		const s2 = [pn[0] + DIRS[kb][0] * MARGIN, pn[1] + DIRS[kb][1] * MARGIN];
+		pts.push(endHoriz ? [s2[0], cur[1]] : [cur[0], s2[1]], s2); legs.push(n, n);
+	} else if (Math.abs(pn[0] - cur[0]) > .5 && Math.abs(pn[1] - cur[1]) > .5) { pts.push(endHoriz ? [cur[0], pn[1]] : [pn[0], cur[1]]); legs.push(n); }
+	pts.push(pn); legs.push(n);
+	const keep = simplify(pts);
+	if (keep.length === pts.length) return {pts, legs};
+	// simplify() dropped points: rebuild legs for the points that are left.
+	const out = {pts: [], legs: []};
+	pts.forEach((p, i) => { if (keep.includes(p)) { out.pts.push(p); if (i < pts.length - 1) out.legs.push(legs[i]); } });
+	return out;
 }
 
 function linkGeom(l) {
@@ -346,15 +377,19 @@ function buildGeom(l) {
 	const LA = LAY.get(a.id), LB = LAY.get(b.id);
 	const ca = centre(a, LA), cb = centre(b, LB);
 	const bends = l.pts || [];
+	const ka = sideOf(l.fromSide), kb = sideOf(l.toSide);
+	const pa = ka >= 0 ? sidePt(a, LA, ka) : null, pb = kb >= 0 ? sidePt(b, LB, kb) : null;
+	// An end without a chosen side points at q from the shape's centre.
+	const endA = q => pa || rayHit(a, LA, ...unit(q[0] - ca[0], q[1] - ca[1]));
+	const endB = q => pb || rayHit(b, LB, ...unit(q[0] - cb[0], q[1] - cb[1]));
 	if (bends.length) {
 		if (l.style === 'elbow') {
-			const r = elbowThrough(a, LA, b, LB, bends);
+			const r = elbowThrough(a, LA, b, LB, bends, ka, kb);
 			const handles = r.pts.slice(1).map((p, i) => ({p: mid2(r.pts[i], p), leg: r.legs[i]}))
 				.filter((h, i) => Math.hypot(r.pts[i + 1][0] - r.pts[i][0], r.pts[i + 1][1] - r.pts[i][1]) > 24);
 			return {kind: 'line', pts: r.pts, handles};
 		}
-		const u0 = unit(bends[0][0] - ca[0], bends[0][1] - ca[1]), u1 = unit(bends[bends.length - 1][0] - cb[0], bends[bends.length - 1][1] - cb[1]);
-		const pts = [rayHit(a, LA, u0[0], u0[1]), ...bends.map(p => p.slice()), rayHit(b, LB, u1[0], u1[1])];
+		const pts = [endA(bends[0]), ...bends.map(p => p.slice()), endB(bends[bends.length - 1])];
 		if (l.style === 'curve') {
 			const handles = pts.slice(1).map((p, i) => ({p: splineMid(pts, i), leg: i}));
 			return {kind: 'spline', pts, handles};
@@ -362,11 +397,10 @@ function buildGeom(l) {
 		return {kind: 'line', pts, handles: pts.slice(1).map((p, i) => ({p: mid2(pts[i], p), leg: i}))};
 	}
 	if (l.style === 'straight') {
-		const u = unit(cb[0] - ca[0], cb[1] - ca[1]);
-		const pts = [rayHit(a, LA, u[0], u[1]), rayHit(b, LB, -u[0], -u[1])];
+		const pts = [endA(pb || cb), endB(pa || ca)];
 		return {kind: 'line', pts, handles: [{p: mid2(pts[0], pts[1]), leg: 0}]};
 	}
-	const route = autoRoute(a, LA, b, LB) || simpleElbow(a, LA, b, LB);
+	const route = autoRoute(a, LA, b, LB, ka, kb) || simpleElbow(a, LA, b, LB, ka, kb);
 	if (l.style === 'elbow') {
 		// Dragging a handle of an automatic route first keeps its corners as bend points.
 		const handles = route.slice(1).map((p, i) => ({p: mid2(route[i], p), leg: i, freeze: route.slice(1, -1)}))
@@ -684,6 +718,8 @@ function clean(d) {
 		.filter(l => ids.has(l.from) && ids.has(l.to) && l.from !== l.to)
 		.map(l => Object.assign(newLink(l.from, l.to), l, {
 			pts: Array.isArray(l.pts) ? l.pts.filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).map(p => [+p[0], +p[1]]) : [],
+			fromSide: SIDE_NAMES.includes(l.fromSide) ? l.fromSide : 'auto',
+			toSide: SIDE_NAMES.includes(l.toSide) ? l.toSide : 'auto',
 		}));
 	return {version: 1, title: String(d.title || 'Diagram'), shapes, links};
 }
@@ -1156,6 +1192,7 @@ document.addEventListener('keyup', e => { if (e.key === ' ') spaceDown = false; 
 
 // ---------- side panel ----------
 const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
+const sideOpts = cur => SIDE_NAMES.map(s => opt(s, cur || 'auto', s === 'auto' ? 'Best side' : s[0].toUpperCase() + s.slice(1))).join('');
 const same = (list, k) => list.every(o => o[k] === list[0][k]) ? list[0][k] : '';
 
 function swatches() {
@@ -1199,6 +1236,8 @@ function renderPanel() {
 			<div class="hint">From <b>${esc(a.header || TYPES[a.type].label)}</b> to <b>${esc(b.header || TYPES[b.type].label)}</b></div>
 			<div class="f"><label>Label</label><input type="text" data-f="label" data-kind="link" value="${esc(l.label)}" placeholder="Text on the line"></div>
 			<div class="f"><label>Route</label><select data-f="style" data-kind="link">${opt('straight', l.style, 'Straight')}${opt('elbow', l.style, 'Right angles')}${opt('curve', l.style, 'Curved')}</select></div>
+			<div class="two"><div class="f"><label>Leaves from</label><select data-f="fromSide" data-kind="link">${sideOpts(l.fromSide)}</select></div>
+			<div class="f"><label>Arrives at</label><select data-f="toSide" data-kind="link">${sideOpts(l.toSide)}</select></div></div>
 			<div class="two"><div class="f"><label>Start</label><select data-f="start" data-kind="link">${opt('none', l.start, 'Nothing')}${opt('arrow', l.start, 'Arrow')}${opt('open', l.start, 'Open arrow')}</select></div>
 			<div class="f"><label>End</label><select data-f="end" data-kind="link">${opt('none', l.end, 'Nothing')}${opt('arrow', l.end, 'Arrow')}${opt('open', l.end, 'Open arrow')}</select></div></div>
 			<div class="f"><label>Colour</label><div class="swatches">${LINE_COLORS.map(c => `<button data-act="lcolor" data-c="${c}" style="background:${c};border-color:${c === l.color ? '#2563eb' : 'transparent'}"></button>`).join('')}</div></div>
@@ -1291,7 +1330,10 @@ panel.addEventListener('click', e => {
 		const moving = selShapes(), rest = doc.shapes.filter(s => !sel.has(s.id));
 		doc.shapes = act === 'front' ? [...rest, ...moving] : [...moving, ...rest];
 	});
-	if (act === 'reverse') change(() => selLinks().forEach(l => { [l.from, l.to] = [l.to, l.from]; [l.start, l.end] = [l.end, l.start]; l.pts = (l.pts || []).reverse(); }));
+	if (act === 'reverse') change(() => selLinks().forEach(l => {
+		[l.from, l.to] = [l.to, l.from]; [l.start, l.end] = [l.end, l.start]; [l.fromSide, l.toSide] = [l.toSide, l.fromSide];
+		l.pts = (l.pts || []).reverse();
+	}));
 	if (act === 'unbend') change(() => selLinks().forEach(l => { l.pts = []; }));
 	if (act === 'align') alignSelected(b.dataset.how);
 	renderPanel();
