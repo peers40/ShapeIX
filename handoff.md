@@ -192,6 +192,11 @@ when testing it there.
   - `elbowThrough()` draws right angles through bend points;
     `splinePieces()` draws curves through them (Catmull-Rom).
   - `pathD()` turns a geometry into SVG path text.
+  - `curvePieces(g)` gives a curve's cubic pieces with each end's control
+    point pulled out (at least 40% of the piece, up to 90 px) so the curve runs
+    straight into the shape instead of hooking round in its last pixels. On a
+    spline, an end with a chosen side (`g.ends`) leaves square to that side.
+    Auto-routed 'curve' geometry stores the adjusted points directly.
   - `tipDir()` and `arrowHead()` draw the arrowheads. On curves ('curve' and
     'spline') `trimEnd()` aims the head halfway between the tangent at the tip
     (square to the shape) and the line from the point one head-length back
@@ -245,7 +250,8 @@ when testing it there.
     shape body; moving a line's end to another dot on the same shape
   - dropping a line's end on the bottom, top or right part of a shape's body
     (real mouse and scripted) sets that side; the middle resets to Best side
-  - arrowheads on curved lines and splines lining up with the line (zoomed in)
+  - arrowheads on curved lines and splines lining up with the line (zoomed in),
+    including bent curves arriving at a chosen side from a steep or flat angle
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload

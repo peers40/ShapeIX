@@ -391,8 +391,11 @@ function buildGeom(l) {
 		}
 		const pts = [endA(bends[0]), ...bends.map(p => p.slice()), endB(bends[bends.length - 1])];
 		if (l.style === 'curve') {
-			const handles = pts.slice(1).map((p, i) => ({p: splineMid(pts, i), leg: i}));
-			return {kind: 'spline', pts, handles};
+			// A chosen side makes that end leave square to the side.
+			const g = {kind: 'spline', pts, ends: [ka >= 0 ? DIRS[ka] : null, kb >= 0 ? DIRS[kb] : null]};
+			const pieces = curvePieces(g);
+			g.handles = pieces.map((q, i) => ({p: bezAt(q, .5), leg: i}));
+			return g;
 		}
 		return {kind: 'line', pts, handles: pts.slice(1).map((p, i) => ({p: mid2(pts[i], p), leg: i}))};
 	}
@@ -412,8 +415,9 @@ function buildGeom(l) {
 	else if (route.length === 3) {
 		const [p, c, q] = route;
 		g = {kind: 'curve', pts: [p, [p[0] + (c[0] - p[0]) * .7, p[1] + (c[1] - p[1]) * .7], [q[0] + (c[0] - q[0]) * .7, q[1] + (c[1] - q[1]) * .7], q]};
-	} else if (route.length === 4) g = {kind: 'curve', pts: route};
+	} else if (route.length === 4) g = {kind: 'curve', pts: route.map(p => p.slice())};
 	else g = {kind: 'round', pts: route};
+	if (g.kind === 'curve') g.pts = curvePieces(g)[0];
 	g.handles = [{p: midPoint(g), leg: 0}];
 	return g;
 }
@@ -427,6 +431,25 @@ function splinePieces(pts) {
 	}
 	return out;
 }
+// A curve's cubic pieces, with each end's control point pulled far enough out that the curve runs
+// straight into the shape over its last stretch instead of hooking round in the last few pixels
+// (which made arrowheads look bent). ends[i], when set, is the direction that end must leave by.
+function curvePieces(g) {
+	const pieces = g.kind === 'curve' ? [g.pts.map(p => p.slice())] : splinePieces(g.pts).map(q => q.map(p => p.slice()));
+	const ends = g.ends || [null, null];
+	const pull = (q, atEnd, dir) => {
+		const tip = atEnd ? q[3] : q[0], other = atEnd ? q[0] : q[3], ci = atEnd ? 2 : 1, c = q[ci];
+		const cur = Math.hypot(c[0] - tip[0], c[1] - tip[1]), chord = Math.hypot(other[0] - tip[0], other[1] - tip[1]);
+		const u = dir || (cur > 0.5 ? [(c[0] - tip[0]) / cur, (c[1] - tip[1]) / cur] : null);
+		if (!u) return;
+		const h = Math.max(dir ? 0 : cur, Math.min(90, chord * .4));
+		q[ci] = [tip[0] + u[0] * h, tip[1] + u[1] * h];
+	};
+	pull(pieces[0], false, ends[0]);
+	pull(pieces[pieces.length - 1], true, ends[1]);
+	return pieces;
+}
+
 function splineMid(pts, i) {
 	const [a, b, c, d] = splinePieces(pts)[i];
 	return [0, 1].map(k => (a[k] + 3 * b[k] + 3 * c[k] + d[k]) / 8);
@@ -631,7 +654,7 @@ function linkSVG(l, isSel, forExport) {
 	if (g.kind === 'curve' || g.kind === 'spline') {
 		// Curves: aim each head from the point one head-length back along the curve, and cut the
 		// curve there, so the head lines up with the part of the line you can see.
-		const pieces = g.kind === 'curve' ? [g.pts.map(p => p.slice())] : splinePieces(g.pts);
+		const pieces = curvePieces(g);
 		if (l.end && l.end !== 'none') {
 			const k = pieces.length - 1, r = trimEnd(pieces[k]);
 			heads += arrowHead(pieces[k][3], r.u, l.end, col);
