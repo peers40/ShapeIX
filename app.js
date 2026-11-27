@@ -467,8 +467,8 @@ function bezAt(q, t) {
 	const m = 1 - t;
 	return [0, 1].map(k => m * m * m * q[0][k] + 3 * m * m * t * q[1][k] + 3 * m * t * t * q[2][k] + t * t * t * q[3][k]);
 }
-// For a head at the end of the cubic q: the direction from the point one head-length back
-// along the curve to the tip, and the part of q that stops a little inside the head.
+// For a head at the end of the cubic q: a direction halfway between the tangent at the tip and
+// the line from the point one head-length back along the curve to the tip, and the part of q that stops a little inside the head.
 function trimEnd(q) {
 	const tip = q[3], far = Math.hypot(tip[0] - q[0][0], tip[1] - q[0][1]);
 	if (far < ARROW * 1.5) return {u: tipDir(q, true), piece: q};
@@ -484,7 +484,10 @@ function trimEnd(q) {
 	// Split q at t with de Casteljau and keep the first part.
 	const t = tAt(ARROW - 2), lerp = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 	const ab = lerp(q[0], q[1]), bc = lerp(q[1], q[2]), cd = lerp(q[2], q[3]), abc = lerp(ab, bc), bcd = lerp(bc, cd);
-	return {u: [dx / n, dy / n], piece: [q[0], ab, abc, lerp(abc, bcd)]};
+	// Halfway between the direction at the tip (square to the shape) and along the visible line.
+	const tu = tipDir(q, true), hx = tu[0] + dx / n, hy = tu[1] + dy / n, hn = Math.hypot(hx, hy);
+	const u = hn > 0.01 ? [hx / hn, hy / hn] : tu;
+	return {u, piece: [q[0], ab, abc, lerp(abc, bcd)]};
 }
 
 function arrowHead(tip, u, kind, col) {

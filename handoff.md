@@ -193,9 +193,9 @@ when testing it there.
     `splinePieces()` draws curves through them (Catmull-Rom).
   - `pathD()` turns a geometry into SVG path text.
   - `tipDir()` and `arrowHead()` draw the arrowheads. On curves ('curve' and
-    'spline') `trimEnd()` aims the head from the point one head-length back
-    along the curve (so it lines up with the visible line, not the tangent at
-    the tip) and cuts the curve there with de Casteljau; `bezAt()` evaluates a
+    'spline') `trimEnd()` aims the head halfway between the tangent at the tip
+    (square to the shape) and the line from the point one head-length back
+    along the curve (the visible line), and cuts the curve there with de Casteljau; `bezAt()` evaluates a
     cubic.
   - `midPoint()` places the label.
 - **Diamond letters:** `ynPos()` gives each corner's letter spot, `ynSVG()`
