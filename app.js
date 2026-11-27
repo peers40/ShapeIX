@@ -1,0 +1,1429 @@
+'use strict';
+// DrawTool: shapes with a header and text items, joined by arrows.
+// Everything is drawn into one SVG; render() rebuilds it from `doc`.
+
+const $ = s => document.querySelector(s);
+const canvas = $('#canvas'), world = $('#world'), board = $('#board'), panel = $('#panel');
+
+const P = 12;                       // padding inside a shape
+const HEAD_FS = 14, HEAD_LH = 19;   // header font size / line height
+const ITEM_FS = 13, ITEM_LH = 18;   // item font size / line height
+const GAP = 7;                      // space around the header divider
+const HEX = 22, SKEW = 18, CYL = 10, FOLD = 16;
+const GRID = 10, ARROW = 10;
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const STORE = 'drawtool.doc';
+
+const TYPES = {
+	rect: {label: 'Rectangle', icon: '<rect x="2" y="2" width="22" height="14"/>'},
+	round: {label: 'Rounded', icon: '<rect x="2" y="2" width="22" height="14" rx="5"/>'},
+	ellipse: {label: 'Ellipse', icon: '<ellipse cx="13" cy="9" rx="11" ry="7"/>'},
+	circle: {label: 'Circle', icon: '<circle cx="13" cy="9" r="7.5"/>'},
+	diamond: {label: 'Diamond', icon: '<path d="M13 1 L25 9 L13 17 L1 9 Z"/>'},
+	hexagon: {label: 'Hexagon', icon: '<path d="M6 2 H20 L25 9 L20 16 H6 L1 9 Z"/>'},
+	parallelogram: {label: 'Parallelogram', icon: '<path d="M7 2 H25 L19 16 H1 Z"/>'},
+	cylinder: {label: 'Database', icon: '<path d="M4 4 V14 A9 3 0 0 0 22 14 V4"/><ellipse cx="13" cy="4" rx="9" ry="3"/>'},
+	note: {label: 'Note', icon: '<path d="M3 2 H18 L23 7 V16 H3 Z M18 2 V7 H23"/>'},
+	text: {label: 'Text only', icon: '<path d="M7 4 H19 M13 4 V15"/>'},
+};
+const COLORS = [
+	{fill: '#ffffff', stroke: '#475569'}, {fill: '#dbeafe', stroke: '#2563eb'},
+	{fill: '#dcfce7', stroke: '#16a34a'}, {fill: '#fef9c3', stroke: '#ca8a04'},
+	{fill: '#ffedd5', stroke: '#ea580c'}, {fill: '#fee2e2', stroke: '#dc2626'},
+	{fill: '#f3e8ff', stroke: '#9333ea'}, {fill: '#e2e8f0', stroke: '#334155'},
+];
+const LINE_COLORS = ['#475569', '#2563eb', '#16a34a', '#ca8a04', '#ea580c', '#dc2626', '#9333ea', '#0f172a'];
+
+// ---------- state ----------
+let doc = null;                 // {version, title, shapes, links}
+let view = {x: 80, y: 60, z: 1};
+let sel = new Set();            // ids of selected shapes and links
+let undoStack = [], redoStack = [];
+let drag = null, temp = '';     // pointer gesture and its overlay
+let lastColor = 1, lastType = 'round', lastLinkStyle = 'elbow';
+let snapOn = true, spaceDown = false;
+let fileHandle = null, savedSnap = null;
+let panelBefore = null;         // snapshot taken when a panel field got focus
+let clipboard = null;
+let LAY = new Map();            // id -> layout of the last render
+let GEOM = new Map();           // link id -> geometry of the last render
+let editing = null;             // inline text editor: {kind, id, el, before}
+const UI_STORE = 'drawtool.ui';
+const ui = Object.assign({panel: true, side: 'right'}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
+const CORNERS = ['top', 'right', 'bottom', 'left'];
+const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // right, down, left, up
+const MARGIN = 18;              // how far routed lines keep from shapes
+const PAD = 6;                  // how close a routed line may pass a shape
+const BEND = 24;                // route cost of one corner, in px
+
+const uid = p => p + Math.random().toString(36).slice(2, 8);
+const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const r1 = n => Math.round(n * 10) / 10;
+const byId = id => doc.shapes.find(s => s.id === id) || doc.links.find(l => l.id === id);
+const selShapes = () => doc.shapes.filter(s => sel.has(s.id));
+const selLinks = () => doc.links.filter(l => sel.has(l.id));
+const snap = () => JSON.stringify({title: doc.title, shapes: doc.shapes, links: doc.links});
+
+function toast(msg, kind = '') {
+	const t = document.createElement('div');
+	t.className = 'toast ' + kind; t.textContent = msg;
+	$('#toasts').append(t);
+	setTimeout(() => t.remove(), kind === 'err' ? 7000 : 2600);
+}
+
+// ---------- shapes ----------
+function newShape(type, x, y, colorIndex = lastColor) {
+	const c = COLORS[colorIndex] || COLORS[1];
+	const w = type === 'circle' ? 140 : type === 'diamond' ? 220 : type === 'text' ? 160 : 180;
+	return {id: uid('s'), type, x: Math.round(x / GRID) * GRID, y: Math.round(y / GRID) * GRID, w, minH: 0,
+		header: type === 'text' ? 'Text' : TYPES[type].label, items: [],
+		fill: type === 'text' ? 'none' : c.fill, stroke: c.stroke, color: '#0f172a',
+		align: 'center', bullets: 'none', divider: true,
+		yn: {Y: 'bottom', N: 'right'}, showYN: true};   // the Y and N corners of a diamond
+}
+
+function newLink(from, to) {
+	return {id: uid('l'), from, to, style: lastLinkStyle, start: 'none', end: 'arrow', dashed: false, label: '', color: '#475569', width: 1.6, pts: []};
+}
+
+// ---------- text layout ----------
+const mctx = document.createElement('canvas').getContext('2d');
+function textW(t, bold, fs) { mctx.font = `${bold ? '600 ' : ''}${fs}px ${FONT}`; return mctx.measureText(t).width; }
+
+function wrap(text, maxW, bold, fs) {
+	const out = [];
+	for (const para of String(text).split('\n')) {
+		const words = para.split(/\s+/).filter(Boolean);
+		if (!words.length) { out.push(''); continue; }
+		let line = '';
+		for (const w of words) {
+			const t = line ? line + ' ' + w : w;
+			if (!line || textW(t, bold, fs) <= maxW) line = t;
+			else { out.push(line); line = w; }
+		}
+		out.push(line);
+	}
+	return out;
+}
+
+function contentWidth(type, W) {
+	switch (type) {
+		case 'ellipse': case 'circle': return W / Math.SQRT2 - P;
+		case 'diamond': return W / 2 - P / 2;
+		case 'hexagon': return W - 2 * HEX - P;
+		case 'parallelogram': return W - 2 * SKEW - P;
+		case 'text': return W - 8;
+		default: return W - 2 * P;
+	}
+}
+
+// Sizes and wrapped lines of a shape. W is the set width (a circle grows to fit).
+function layout(s) {
+	let W = s.w;
+	const cw = Math.max(30, contentWidth(s.type, W));
+	const head = s.header ? wrap(s.header, cw, true, HEAD_FS) : [];
+	const items = s.items.map((t, i) => {
+		const bullet = s.bullets === 'dot' ? '•' : s.bullets === 'num' ? (i + 1) + '.' : '';
+		const bw = bullet ? textW(bullet + ' ', false, ITEM_FS) + 2 : 0;
+		return {bullet, bw, lines: wrap(t, cw - (s.align === 'left' ? bw : 0), false, ITEM_FS)};
+	});
+	const itemLines = items.reduce((n, it) => n + it.lines.length, 0);
+	let ch = head.length * HEAD_LH + itemLines * ITEM_LH;
+	const split = head.length > 0 && itemLines > 0;
+	if (split) ch += 2 * GAP + 1;
+	if (!ch) ch = HEAD_LH;
+	let H;
+	switch (s.type) {
+		case 'ellipse': H = ch * Math.SQRT2 + P; break;
+		case 'circle': H = Math.max(W, ch * Math.SQRT2 + P); W = H; break;
+		case 'diamond': H = 2 * ch + P; break;
+		case 'cylinder': H = ch + 2 * P + 2 * CYL; break;
+		case 'text': H = ch + 8; break;
+		default: H = ch + 2 * P;
+	}
+	H = Math.max(H, s.minH || 0);
+	if (s.type === 'circle') W = H;
+	const top = s.type === 'cylinder' ? s.y + 2 * CYL + (H - 2 * CYL - ch) / 2 : s.y + (H - ch) / 2;
+	return {W, H, cw: contentWidth(s.type, W), head, items, ch, top, split};
+}
+
+// ---------- geometry ----------
+function outline(s, L) {
+	const x = s.x, y = s.y, W = L.W, H = L.H;
+	switch (s.type) {
+		case 'ellipse': case 'circle': {
+			const pts = [];
+			for (let i = 0; i < 64; i++) {
+				const a = i / 64 * 2 * Math.PI;
+				pts.push([x + W / 2 + W / 2 * Math.cos(a), y + H / 2 + H / 2 * Math.sin(a)]);
+			}
+			return pts;
+		}
+		case 'diamond': return [[x + W / 2, y], [x + W, y + H / 2], [x + W / 2, y + H], [x, y + H / 2]];
+		case 'hexagon': return [[x + HEX, y], [x + W - HEX, y], [x + W, y + H / 2], [x + W - HEX, y + H], [x + HEX, y + H], [x, y + H / 2]];
+		case 'parallelogram': return [[x + SKEW, y], [x + W, y], [x + W - SKEW, y + H], [x, y + H]];
+		default: return [[x, y], [x + W, y], [x + W, y + H], [x, y + H]];
+	}
+}
+
+// Where a ray from the shape's centre in direction (dx, dy) leaves its outline.
+function rayHit(s, L, dx, dy) {
+	const cx = s.x + L.W / 2, cy = s.y + L.H / 2, pts = outline(s, L);
+	let best = null;
+	for (let i = 0; i < pts.length; i++) {
+		const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
+		const ex = bx - ax, ey = by - ay, den = dx * ey - dy * ex;
+		if (Math.abs(den) < 1e-9) continue;
+		const t = ((ax - cx) * ey - (ay - cy) * ex) / den;
+		const u = ((ax - cx) * dy - (ay - cy) * dx) / den;
+		if (t > 0 && u >= -1e-6 && u <= 1 + 1e-6 && (best === null || t < best)) best = t;
+	}
+	return best === null ? [cx, cy] : [cx + dx * best, cy + dy * best];
+}
+
+const centre = (s, L) => [s.x + L.W / 2, s.y + L.H / 2];
+const unit = (dx, dy) => { const n = Math.hypot(dx, dy) || 1; return [dx / n, dy / n]; };
+const mid2 = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+
+// Drops repeated points and points in the middle of a straight run.
+function simplify(pts) {
+	const out = [];
+	for (const p of pts) {
+		const q = out[out.length - 1];
+		if (q && Math.abs(q[0] - p[0]) < .5 && Math.abs(q[1] - p[1]) < .5) continue;
+		if (out.length >= 2) {
+			const o = out[out.length - 2];
+			const cross = (q[0] - o[0]) * (p[1] - q[1]) - (q[1] - o[1]) * (p[0] - q[0]);
+			const dot = (q[0] - o[0]) * (p[0] - q[0]) + (q[1] - o[1]) * (p[1] - q[1]);
+			if (Math.abs(cross) < .5 && dot > 0) { out[out.length - 1] = p; continue; }
+		}
+		out.push(p);
+	}
+	return out;
+}
+
+// Right-angle route from shape a to shape b that goes around every shape on the board.
+// A* over a sparse grid made of the shapes' edges (kept MARGIN away), their centres and the
+// channels halfway between the two shapes. A state is a grid point plus the direction of travel,
+// so corners can cost extra (BEND) and the line leaves and enters a shape straight on.
+function autoRoute(a, LA, b, LB) {
+	if (doc.shapes.length > 150) return null;
+	const boxes = doc.shapes.map(s => { const L = LAY.get(s.id); return [s.x - PAD, s.y - PAD, s.x + L.W + PAD, s.y + L.H + PAD]; });
+	const xs = new Set(), ys = new Set();
+	for (const s of doc.shapes) {
+		const L = LAY.get(s.id);
+		xs.add(s.x - MARGIN); xs.add(s.x + L.W + MARGIN); ys.add(s.y - MARGIN); ys.add(s.y + L.H + MARGIN);
+	}
+	const ca = centre(a, LA), cb = centre(b, LB);
+	xs.add(ca[0]); xs.add(cb[0]); ys.add(ca[1]); ys.add(cb[1]);
+	if (a.x + LA.W < b.x) xs.add((a.x + LA.W + b.x) / 2);
+	if (b.x + LB.W < a.x) xs.add((b.x + LB.W + a.x) / 2);
+	if (a.y + LA.H < b.y) ys.add((a.y + LA.H + b.y) / 2);
+	if (b.y + LB.H < a.y) ys.add((b.y + LB.H + a.y) / 2);
+	const X = [...xs].sort((p, q) => p - q), Y = [...ys].sort((p, q) => p - q);
+	const nx = X.length, ny = Y.length, xi = new Map(X.map((v, i) => [v, i])), yi = new Map(Y.map((v, i) => [v, i]));
+	const inside = (x, y) => boxes.some(r => x > r[0] && x < r[2] && y > r[1] && y < r[3]);
+	// Edge memo: 0 unknown, 1 free, 2 blocked. Index (i*ny+j)*2 + (0 = to the right, 1 = downwards).
+	const memo = new Uint8Array(nx * ny * 2);
+	const blocked = (i, j, horiz) => {
+		const k = (i * ny + j) * 2 + (horiz ? 0 : 1);
+		if (!memo[k]) {
+			let hit = false;
+			if (horiz) { const y = Y[j], x0 = X[i], x1 = X[i + 1]; hit = boxes.some(r => y > r[1] && y < r[3] && x0 < r[2] && x1 > r[0]); }
+			else { const x = X[i], y0 = Y[j], y1 = Y[j + 1]; hit = boxes.some(r => x > r[0] && x < r[2] && y0 < r[3] && y1 > r[1]); }
+			memo[k] = hit ? 2 : 1;
+		}
+		return memo[k] === 2;
+	};
+	const sideNode = (s, L, k) => {
+		const c = centre(s, L);
+		const p = [[s.x + L.W + MARGIN, c[1]], [c[0], s.y + L.H + MARGIN], [s.x - MARGIN, c[1]], [c[0], s.y - MARGIN]][k];
+		return xi.get(p[0]) * ny + yi.get(p[1]);
+	};
+	const goals = new Map();   // node -> [side of b]
+	for (let k = 0; k < 4; k++) {
+		const n = sideNode(b, LB, k);
+		if (inside(X[n / ny | 0], Y[n % ny])) continue;
+		if (!goals.has(n)) goals.set(n, []);
+		goals.get(n).push(k);
+	}
+	if (!goals.size) return null;
+	const gxy = [...goals.keys()].map(n => [X[n / ny | 0], Y[n % ny]]);
+	const h = n => { const x = X[n / ny | 0], y = Y[n % ny]; let m = Infinity; for (const g of gxy) m = Math.min(m, Math.abs(x - g[0]) + Math.abs(y - g[1])); return m; };
+	const GOAL = nx * ny * 4;
+	const cost = new Map(), parent = new Map();
+	const heap = [];
+	const push = (f, s) => { heap.push([f, s]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+	const pop = () => {
+		const top = heap[0], last = heap.pop();
+		if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i;
+			if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+			if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } }
+		return top;
+	};
+	const relax = (s, c, from, f) => { if (c < (cost.has(s) ? cost.get(s) : Infinity)) { cost.set(s, c); parent.set(s, from); push(f, s); } };
+	for (let k = 0; k < 4; k++) {
+		const n = sideNode(a, LA, k);
+		if (inside(X[n / ny | 0], Y[n % ny])) continue;
+		relax(n * 4 + k, MARGIN, -1 - k, MARGIN + h(n));
+	}
+	let found = -1, steps = 0;
+	while (heap.length && steps++ < 120000) {
+		const [, s] = pop();
+		if (s >= GOAL) { found = s; break; }
+		const c = cost.get(s), n = s >> 2, d = s & 3, i = n / ny | 0, j = n % ny;
+		if (goals.has(n)) for (const k of goals.get(n)) {
+			const inDir = (k + 2) % 4;
+			if (d !== (inDir + 2) % 4) relax(GOAL + k, c + MARGIN + (d === inDir ? 0 : BEND), s, c + MARGIN + (d === inDir ? 0 : BEND));
+		}
+		for (let nd = 0; nd < 4; nd++) {
+			if (nd === (d + 2) % 4) continue;
+			let i2 = i, j2 = j, ok;
+			if (nd === 0) { i2++; ok = i2 < nx && !blocked(i, j, true); }
+			else if (nd === 2) { i2--; ok = i2 >= 0 && !blocked(i2, j, true); }
+			else if (nd === 1) { j2++; ok = j2 < ny && !blocked(i, j, false); }
+			else { j2--; ok = j2 >= 0 && !blocked(i, j2, false); }
+			if (!ok) continue;
+			const n2 = i2 * ny + j2, c2 = c + Math.abs(X[i2] - X[i]) + Math.abs(Y[j2] - Y[j]) + (nd === d ? 0 : BEND);
+			relax(n2 * 4 + nd, c2, s, c2 + h(n2));
+		}
+	}
+	if (found < 0) return null;
+	const kb = found - GOAL, out = [rayHit(b, LB, DIRS[kb][0], DIRS[kb][1])];
+	let s = parent.get(found);
+	while (s >= 0) { const n = s >> 2; out.push([X[n / ny | 0], Y[n % ny]]); s = parent.get(s); }
+	const ka = -1 - s;
+	out.push(rayHit(a, LA, DIRS[ka][0], DIRS[ka][1]));
+	return simplify(out.reverse());
+}
+
+// The plain two-corner route, used when no way around the shapes is found.
+function simpleElbow(a, LA, b, LB) {
+	const ca = centre(a, LA), cb = centre(b, LB), dx = cb[0] - ca[0], dy = cb[1] - ca[1];
+	const horiz = Math.abs(dx) >= Math.abs(dy);
+	const sx = horiz ? (Math.sign(dx) || 1) : 0, sy = horiz ? 0 : (Math.sign(dy) || 1);
+	const p1 = rayHit(a, LA, sx, sy), p2 = rayHit(b, LB, -sx, -sy);
+	if (horiz) { const mx = (p1[0] + p2[0]) / 2; return simplify([p1, [mx, p1[1]], [mx, p2[1]], p2]); }
+	const my = (p1[1] + p2[1]) / 2;
+	return simplify([p1, [p1[0], my], [p2[0], my], p2]);
+}
+
+// Right angles through the user's bend points. Each leg keeps going along the axis it
+// arrived on, then turns once. legs[i] tells which bend-point gap drawn segment i belongs to.
+function elbowThrough(a, LA, b, LB, bends) {
+	const ca = centre(a, LA), cb = centre(b, LB), first = bends[0], last = bends[bends.length - 1];
+	const ex = first[0] - ca[0], ey = first[1] - ca[1];
+	let horiz = Math.abs(ex) >= Math.abs(ey);
+	const p0 = horiz ? rayHit(a, LA, Math.sign(ex) || 1, 0) : rayHit(a, LA, 0, Math.sign(ey) || 1);
+	const fx = cb[0] - last[0], fy = cb[1] - last[1], endHoriz = Math.abs(fx) >= Math.abs(fy);
+	const pn = endHoriz ? rayHit(b, LB, -(Math.sign(fx) || 1), 0) : rayHit(b, LB, 0, -(Math.sign(fy) || 1));
+	const pts = [p0], legs = [];
+	let cur = p0;
+	const go = (t, leg) => {
+		if (Math.abs(t[0] - cur[0]) > .5 && Math.abs(t[1] - cur[1]) > .5) {
+			pts.push(horiz ? [t[0], cur[1]] : [cur[0], t[1]]); legs.push(leg);
+			horiz = !horiz;
+		} else horiz = Math.abs(t[0] - cur[0]) > .5;
+		pts.push(t); legs.push(leg); cur = t;
+	};
+	bends.forEach((p, i) => go(p, i));
+	// Arrive at b along the axis that faces it.
+	if (Math.abs(pn[0] - cur[0]) > .5 && Math.abs(pn[1] - cur[1]) > .5) { pts.push(endHoriz ? [cur[0], pn[1]] : [pn[0], cur[1]]); legs.push(bends.length); }
+	pts.push(pn); legs.push(bends.length);
+	return {pts, legs};
+}
+
+function linkGeom(l) {
+	if (!GEOM.has(l.id)) GEOM.set(l.id, buildGeom(l));
+	return GEOM.get(l.id);
+}
+
+// Geometry of a connection: kind ('line', 'curve', 'round' or 'spline'), the points it is drawn
+// from, and the handles (on-screen spots to drag a bend point from) with the gap each one fills.
+function buildGeom(l) {
+	const a = byId(l.from), b = byId(l.to);
+	if (!a || !b || a === b) return null;
+	const LA = LAY.get(a.id), LB = LAY.get(b.id);
+	const ca = centre(a, LA), cb = centre(b, LB);
+	const bends = l.pts || [];
+	if (bends.length) {
+		if (l.style === 'elbow') {
+			const r = elbowThrough(a, LA, b, LB, bends);
+			const handles = r.pts.slice(1).map((p, i) => ({p: mid2(r.pts[i], p), leg: r.legs[i]}))
+				.filter((h, i) => Math.hypot(r.pts[i + 1][0] - r.pts[i][0], r.pts[i + 1][1] - r.pts[i][1]) > 24);
+			return {kind: 'line', pts: r.pts, handles};
+		}
+		const u0 = unit(bends[0][0] - ca[0], bends[0][1] - ca[1]), u1 = unit(bends[bends.length - 1][0] - cb[0], bends[bends.length - 1][1] - cb[1]);
+		const pts = [rayHit(a, LA, u0[0], u0[1]), ...bends.map(p => p.slice()), rayHit(b, LB, u1[0], u1[1])];
+		if (l.style === 'curve') {
+			const handles = pts.slice(1).map((p, i) => ({p: splineMid(pts, i), leg: i}));
+			return {kind: 'spline', pts, handles};
+		}
+		return {kind: 'line', pts, handles: pts.slice(1).map((p, i) => ({p: mid2(pts[i], p), leg: i}))};
+	}
+	if (l.style === 'straight') {
+		const u = unit(cb[0] - ca[0], cb[1] - ca[1]);
+		const pts = [rayHit(a, LA, u[0], u[1]), rayHit(b, LB, -u[0], -u[1])];
+		return {kind: 'line', pts, handles: [{p: mid2(pts[0], pts[1]), leg: 0}]};
+	}
+	const route = autoRoute(a, LA, b, LB) || simpleElbow(a, LA, b, LB);
+	if (l.style === 'elbow') {
+		// Dragging a handle of an automatic route first keeps its corners as bend points.
+		const handles = route.slice(1).map((p, i) => ({p: mid2(route[i], p), leg: i, freeze: route.slice(1, -1)}))
+			.filter((h, i) => Math.hypot(route[i + 1][0] - route[i][0], route[i + 1][1] - route[i][1]) > 24);
+		return {kind: 'line', pts: route, handles};
+	}
+	let g;
+	if (route.length === 2) g = {kind: 'line', pts: route};
+	else if (route.length === 3) {
+		const [p, c, q] = route;
+		g = {kind: 'curve', pts: [p, [p[0] + (c[0] - p[0]) * .7, p[1] + (c[1] - p[1]) * .7], [q[0] + (c[0] - q[0]) * .7, q[1] + (c[1] - q[1]) * .7], q]};
+	} else if (route.length === 4) g = {kind: 'curve', pts: route};
+	else g = {kind: 'round', pts: route};
+	g.handles = [{p: midPoint(g), leg: 0}];
+	return g;
+}
+
+// Catmull-Rom spline through pts, as cubic Bezier pieces [from, c1, c2, to].
+function splinePieces(pts) {
+	const out = [];
+	for (let i = 0; i < pts.length - 1; i++) {
+		const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || pts[i + 1];
+		out.push([p1, [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], p2]);
+	}
+	return out;
+}
+function splineMid(pts, i) {
+	const [a, b, c, d] = splinePieces(pts)[i];
+	return [0, 1].map(k => (a[k] + 3 * b[k] + 3 * c[k] + d[k]) / 8);
+}
+
+// The SVG path text for a geometry (whose end points may have been pulled back for arrowheads).
+function pathD(kind, pts) {
+	const P2 = p => r1(p[0]) + ',' + r1(p[1]);
+	if (kind === 'curve') return `M${P2(pts[0])} C${P2(pts[1])} ${P2(pts[2])} ${P2(pts[3])}`;
+	if (kind === 'spline') return 'M' + P2(pts[0]) + splinePieces(pts).map(q => ` C${P2(q[1])} ${P2(q[2])} ${P2(q[3])}`).join('');
+	if (kind === 'round') {
+		let d = 'M' + P2(pts[0]);
+		for (let i = 1; i < pts.length - 1; i++) {
+			const a = pts[i - 1], p = pts[i], b = pts[i + 1];
+			const la = Math.hypot(p[0] - a[0], p[1] - a[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+			if (la < 1 || lb < 1) { d += ' L' + P2(p); continue; }
+			const r = Math.min(40, la / 2, lb / 2);
+			d += ` L${P2([p[0] + (a[0] - p[0]) / la * r, p[1] + (a[1] - p[1]) / la * r])} Q${P2(p)} ${P2([p[0] + (b[0] - p[0]) / lb * r, p[1] + (b[1] - p[1]) / lb * r])}`;
+		}
+		return d + ' L' + P2(pts[pts.length - 1]);
+	}
+	return 'M' + pts.map(P2).join(' L');
+}
+
+// Unit direction pointing into the end (or start) tip of a path.
+function tipDir(pts, atEnd) {
+	const list = atEnd ? pts : [...pts].reverse();
+	const tip = list[list.length - 1];
+	for (let i = list.length - 2; i >= 0; i--) {
+		const dx = tip[0] - list[i][0], dy = tip[1] - list[i][1], len = Math.hypot(dx, dy);
+		if (len > 0.5) return [dx / len, dy / len];
+	}
+	return [1, 0];
+}
+
+function arrowHead(tip, u, kind, col) {
+	const bx = tip[0] - u[0] * ARROW, by = tip[1] - u[1] * ARROW, nx = -u[1] * ARROW * .5, ny = u[0] * ARROW * .5;
+	const a = `${r1(bx + nx)},${r1(by + ny)}`, b = `${r1(bx - nx)},${r1(by - ny)}`, t = `${r1(tip[0])},${r1(tip[1])}`;
+	if (kind === 'open') return `<path d="M${a} L${t} L${b}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>`;
+	return `<path d="M${a} L${t} L${b} Z" fill="${col}"/>`;
+}
+
+function midPoint(g) {
+	const p = g.pts;
+	if (g.kind === 'curve') {
+		const t = .5, m = 1 - t;
+		return [0, 1].map(k => m * m * m * p[0][k] + 3 * m * m * t * p[1][k] + 3 * m * t * t * p[2][k] + t * t * t * p[3][k]);
+	}
+	let total = 0;
+	for (let i = 1; i < p.length; i++) total += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+	let half = total / 2;
+	for (let i = 1; i < p.length; i++) {
+		const seg = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+		if (seg >= half && seg > 0) {
+			const f = half / seg;
+			return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * f, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * f];
+		}
+		half -= seg;
+	}
+	return p[0];
+}
+
+// ---------- SVG output ----------
+function shapeBody(s, L) {
+	const x = s.x, y = s.y, W = L.W, H = L.H;
+	const fill = s.type === 'text' ? 'none' : s.fill;
+	const stroke = s.type === 'text' ? 'none' : s.stroke;
+	const A = `fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5" stroke-linejoin="round"`;
+	const poly = pts => `<path d="M${pts.map(p => r1(p[0]) + ',' + r1(p[1])).join(' L')} Z" ${A}/>`;
+	switch (s.type) {
+		case 'rect': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" rx="2" ${A}/>`;
+		case 'round': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" rx="12" ${A}/>`;
+		case 'ellipse': case 'circle':
+			return `<ellipse cx="${r1(x + W / 2)}" cy="${r1(y + H / 2)}" rx="${r1(W / 2)}" ry="${r1(H / 2)}" ${A}/>`;
+		case 'cylinder': {
+			const rx = r1(W / 2);
+			return `<path d="M${x},${y + CYL} A${rx},${CYL} 0 0 1 ${r1(x + W)},${y + CYL} V${r1(y + H - CYL)} A${rx},${CYL} 0 0 1 ${x},${r1(y + H - CYL)} Z" ${A}/>`
+				+ `<ellipse cx="${r1(x + W / 2)}" cy="${y + CYL}" rx="${rx}" ry="${CYL}" ${A}/>`;
+		}
+		case 'note':
+			return `<path d="M${x},${y} H${r1(x + W - FOLD)} L${r1(x + W)},${y + FOLD} V${r1(y + H)} H${x} Z" ${A}/>`
+				+ `<path d="M${r1(x + W - FOLD)},${y} V${y + FOLD} H${r1(x + W)}" ${A}/>`;
+		case 'text': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" fill="transparent"/>`;
+		default: return poly(outline(s, L));
+	}
+}
+
+function shapeText(s, L) {
+	const col = esc(s.color || '#0f172a');
+	const left = s.align === 'left';
+	const x0 = s.x + (L.W - L.cw) / 2, xc = s.x + L.W / 2;
+	const tx = left ? x0 : xc, anchor = left ? 'start' : 'middle';
+	let out = '', y = L.top;
+	for (const line of L.head) {
+		out += `<text x="${r1(tx)}" y="${r1(y + HEAD_LH / 2 + HEAD_FS * .35)}" font-size="${HEAD_FS}" font-weight="600" fill="${col}" text-anchor="${anchor}">${esc(line)}</text>`;
+		y += HEAD_LH;
+	}
+	if (L.split) {
+		y += GAP;
+		if (s.divider) {
+			const full = ['rect', 'round', 'note', 'cylinder'].includes(s.type);
+			const a = full ? s.x : x0, b = full ? s.x + L.W : x0 + L.cw;
+			const stroke = s.type === 'text' ? col : esc(s.stroke);
+			out += `<line x1="${r1(a)}" y1="${r1(y)}" x2="${r1(b)}" y2="${r1(y)}" stroke="${stroke}" stroke-width="1" opacity="${s.type === 'text' ? .4 : .8}"/>`;
+		}
+		y += GAP + 1;
+	}
+	for (const it of L.items) {
+		it.lines.forEach((line, i) => {
+			const by = r1(y + ITEM_LH / 2 + ITEM_FS * .35);
+			if (left) {
+				if (i === 0 && it.bullet) out += `<text x="${r1(x0)}" y="${by}" font-size="${ITEM_FS}" fill="${col}" opacity=".7">${esc(it.bullet)}</text>`;
+				out += `<text x="${r1(x0 + it.bw)}" y="${by}" font-size="${ITEM_FS}" fill="${col}">${esc(line)}</text>`;
+			} else {
+				const t = i === 0 && it.bullet ? it.bullet + ' ' + line : line;
+				out += `<text x="${r1(xc)}" y="${by}" font-size="${ITEM_FS}" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
+			}
+			y += ITEM_LH;
+		});
+	}
+	return out;
+}
+
+// Where the Y or N of a diamond sits, for each corner: just outside it, clear of the port.
+function ynPos(s, L, corner) {
+	const c = centre(s, L);
+	switch (corner) {
+		case 'top': return [c[0] + 16, s.y - 8];
+		case 'bottom': return [c[0] + 16, s.y + L.H + 8];
+		case 'left': return [s.x - 9, c[1] - 15];
+		default: return [s.x + L.W + 9, c[1] - 15];
+	}
+}
+
+function ynSVG(s, L, forExport) {
+	if (s.type !== 'diamond' || s.showYN === false) return '';
+	const col = esc(s.color || '#0f172a');
+	const moving = drag && drag.kind === 'yn' && drag.id === s.id && drag.moved;
+	let h = '';
+	if (moving && !forExport) for (const c of CORNERS) {
+		const p = ynPos(s, L, c);
+		h += `<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="11" fill="rgba(37,99,235,.08)" stroke="#2563eb" stroke-dasharray="3 2" pointer-events="none"/>`;
+	}
+	for (const k of ['Y', 'N']) {
+		const p = moving && drag.letter === k ? [drag.x, drag.y] : ynPos(s, L, s.yn[k]);
+		const t = `<text x="${r1(p[0])}" y="${r1(p[1] + 4.6)}" font-size="13" font-weight="700" fill="${col}" text-anchor="middle">${k}</text>`;
+		h += forExport ? t : `<g class="yn" data-yn="${s.id}" data-letter="${k}"><circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="9" fill="transparent"/>${t}</g>`;
+	}
+	return h;
+}
+
+function shapeSVG(s, L, isSel, forExport) {
+	const typing = !forExport && editing && editing.id === s.id;
+	let h = shapeBody(s, L) + (typing ? '' : shapeText(s, L));
+	if (forExport) return `<g>${h}${ynSVG(s, L, true)}</g>`;
+	if (isSel) {
+		h = `<rect x="${s.x - 5}" y="${s.y - 5}" width="${r1(L.W + 10)}" height="${r1(L.H + 10)}" rx="6" fill="none" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4 3"/>` + h;
+		h += `<rect data-handle="${s.id}" class="handle" x="${r1(s.x + L.W - 1)}" y="${r1(s.y + L.H - 1)}" width="9" height="9" rx="2"/>`;
+	}
+	for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+		const p = rayHit(s, L, dx, dy);
+		h += `<circle class="port" data-port="${s.id}" cx="${r1(p[0] + dx * 9)}" cy="${r1(p[1] + dy * 9)}" r="5.5"/>`;
+	}
+	h += ynSVG(s, L, false);
+	return `<g data-shape="${s.id}" class="${isSel ? 'sel' : ''}">${h}</g>`;
+}
+
+function linkSVG(l, isSel, forExport) {
+	const g = linkGeom(l);
+	if (!g) return '';
+	const col = esc(l.color || '#475569');
+	const pts = g.pts.map(p => p.slice());
+	let heads = '';
+	const ue = tipDir(pts, true), us = tipDir(pts, false);
+	if (l.end && l.end !== 'none') {
+		heads += arrowHead(pts[pts.length - 1], ue, l.end, col);
+		if (l.end === 'arrow') { const t = pts[pts.length - 1]; pts[pts.length - 1] = [t[0] - ue[0] * (ARROW - 2), t[1] - ue[1] * (ARROW - 2)]; }
+	}
+	if (l.start && l.start !== 'none') {
+		heads += arrowHead(pts[0], us, l.start, col);
+		if (l.start === 'arrow') { const t = pts[0]; pts[0] = [t[0] - us[0] * (ARROW - 2), t[1] - us[1] * (ARROW - 2)]; }
+	}
+	const d = pathD(g.kind, pts);
+	let h = '';
+	if (isSel && !forExport) h += `<path d="${d}" fill="none" stroke="#2563eb" stroke-width="7" opacity=".25" stroke-linecap="round"/>`;
+	h += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${+l.width || 1.6}"${l.dashed ? ' stroke-dasharray="6 4"' : ''} stroke-linejoin="round"/>` + heads;
+	const typing = !forExport && editing && editing.id === l.id;
+	if (l.label && !typing) {
+		const m = midPoint(g), lines = String(l.label).split('\n');
+		const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
+		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="#ffffff" opacity=".92"/>`;
+		lines.forEach((t, i) => {
+			h += `<text x="${r1(m[0])}" y="${r1(m[1] - hh / 2 + 2 + i * 15 + 11.5)}" font-size="12" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
+		});
+	}
+	if (forExport) return `<g>${h}</g>`;
+	if (isSel) {
+		// Small ring: drag to add a bend point there. Filled dot: a bend point; drag it, double-click to remove.
+		for (const [i, hd] of (g.handles || []).entries())
+			h += `<circle class="addbend" data-addbend="${l.id}" data-i="${i}" cx="${r1(hd.p[0])}" cy="${r1(hd.p[1])}" r="4.5"><title>Drag to bend the line here</title></circle>`;
+		(l.pts || []).forEach((p, i) => {
+			h += `<circle class="bend" data-bend="${l.id}" data-i="${i}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="5.5"><title>Drag to move · double-click to remove</title></circle>`;
+		});
+	}
+	return `<g data-link="${l.id}"><path d="${d}" class="hit"/>${h}</g>`;
+}
+
+function render() {
+	LAY = new Map(doc.shapes.map(s => [s.id, layout(s)]));
+	GEOM = new Map();
+	let h = '';
+	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), sel.has(s.id), false);
+	for (const l of doc.links) h += linkSVG(l, sel.has(l.id), false);
+	world.innerHTML = h + temp;
+	world.setAttribute('transform', `translate(${r1(view.x)},${r1(view.y)}) scale(${view.z})`);
+	world.setAttribute('font-family', FONT);
+	const gs = GRID * 2 * view.z;
+	board.style.backgroundSize = `${gs}px ${gs}px`;
+	board.style.backgroundPosition = `${view.x}px ${view.y}px`;
+	$('#zoomPct').textContent = Math.round(view.z * 100) + '%';
+	$('#undoBtn').disabled = !undoStack.length;
+	$('#redoBtn').disabled = !redoStack.length;
+	$('#snapBtn').classList.toggle('on', snapOn);
+	const dirty = savedSnap !== snap();
+	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : (dirty ? 'kept in this browser' : '');
+	$('#saveState').classList.toggle('dirty', dirty && !!fileHandle);
+	placeEditor();
+}
+
+// ---------- undo and storage ----------
+function keepLocal() { try { localStorage.setItem(STORE, snap()); } catch (e) { /* storage full or blocked */ } }
+
+function pushUndo(before) {
+	if (before === snap()) return;
+	undoStack.push(before);
+	if (undoStack.length > 200) undoStack.shift();
+	redoStack = [];
+	keepLocal();
+}
+
+function change(fn) {
+	commitPanel();
+	const before = snap();
+	fn();
+	pushUndo(before);
+	render();
+}
+
+function restore(text) {
+	const d = JSON.parse(text);
+	doc.title = d.title; doc.shapes = d.shapes; doc.links = d.links;
+	sel = new Set([...sel].filter(id => byId(id)));
+	$('#title').value = doc.title || '';
+}
+
+function undo() {
+	commitPanel();
+	if (!undoStack.length) return;
+	redoStack.push(snap()); restore(undoStack.pop());
+	keepLocal(); render(); renderPanel();
+}
+
+function redo() {
+	commitPanel();
+	if (!redoStack.length) return;
+	undoStack.push(snap()); restore(redoStack.pop());
+	keepLocal(); render(); renderPanel();
+}
+
+// Checks a loaded file and fills in anything missing.
+function clean(d) {
+	if (!d || !Array.isArray(d.shapes)) throw new Error('This is not a DrawTool diagram (no "shapes" list).');
+	const shapes = d.shapes.map(s => Object.assign(newShape(TYPES[s.type] ? s.type : 'rect', 0, 0), s, {
+		type: TYPES[s.type] ? s.type : 'rect',
+		items: Array.isArray(s.items) ? s.items.map(String) : [],
+		x: +s.x || 0, y: +s.y || 0, w: Math.max(40, +s.w || 180),
+		yn: s.yn && CORNERS.includes(s.yn.Y) && CORNERS.includes(s.yn.N) && s.yn.Y !== s.yn.N ? {Y: s.yn.Y, N: s.yn.N} : {Y: 'bottom', N: 'right'},
+		showYN: s.showYN !== false,
+	}));
+	const ids = new Set(shapes.map(s => s.id));
+	const links = (Array.isArray(d.links) ? d.links : [])
+		.filter(l => ids.has(l.from) && ids.has(l.to) && l.from !== l.to)
+		.map(l => Object.assign(newLink(l.from, l.to), l, {
+			pts: Array.isArray(l.pts) ? l.pts.filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).map(p => [+p[0], +p[1]]) : [],
+		}));
+	return {version: 1, title: String(d.title || 'Diagram'), shapes, links};
+}
+
+function loadDoc(d, handle = null) {
+	doc = clean(d);
+	sel = new Set(); undoStack = []; redoStack = [];
+	fileHandle = handle;
+	savedSnap = handle ? snap() : null;
+	$('#title').value = doc.title;
+	keepLocal(); render(); renderPanel(); fit();
+}
+
+function fileText() {
+	return JSON.stringify({version: 1, app: 'DrawTool', title: doc.title, shapes: doc.shapes, links: doc.links}, null, '\t') + '\n';
+}
+
+function fileName(ext) { return (doc.title || 'diagram').replace(/[\\/:*?"<>|]+/g, '-').trim() + ext; }
+
+function download(name, blob) {
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(blob); a.download = name; a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function saveFile(asNew) {
+	commitPanel();
+	const text = fileText();
+	if (window.showSaveFilePicker) {
+		try {
+			if (!fileHandle || asNew) {
+				fileHandle = await showSaveFilePicker({suggestedName: fileName('.json'),
+					types: [{description: 'DrawTool diagram', accept: {'application/json': ['.json']}}]});
+			}
+			const w = await fileHandle.createWritable();
+			await w.write(text); await w.close();
+			savedSnap = snap(); render();
+			toast('Saved ' + fileHandle.name, 'ok');
+		} catch (e) {
+			if (e.name !== 'AbortError') toast('Could not save: ' + e.message, 'err');
+		}
+		return;
+	}
+	download(fileName('.json'), new Blob([text], {type: 'application/json'}));
+	savedSnap = snap(); render();
+}
+
+async function openFile() {
+	if (window.showOpenFilePicker) {
+		try {
+			const [h] = await showOpenFilePicker({types: [{description: 'DrawTool diagram', accept: {'application/json': ['.json']}}]});
+			const f = await h.getFile();
+			loadDoc(JSON.parse(await f.text()), h);
+			toast('Opened ' + f.name, 'ok');
+		} catch (e) {
+			if (e.name !== 'AbortError') toast('Could not open: ' + e.message, 'err');
+		}
+		return;
+	}
+	$('#fileInput').click();
+}
+
+async function openPlainFile(f) {
+	try { loadDoc(JSON.parse(await f.text())); toast('Opened ' + f.name + ' (Save will ask where to write)', 'ok'); }
+	catch (e) { toast('Could not open ' + f.name + ': ' + e.message, 'err'); }
+}
+
+// ---------- export ----------
+function drawingBounds() {
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const s of doc.shapes) {
+		const L = LAY.get(s.id);
+		x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + L.W); y1 = Math.max(y1, s.y + L.H);
+	}
+	for (const l of doc.links) {
+		const g = linkGeom(l);
+		if (g) for (const p of g.pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+	}
+	if (x0 === Infinity) return null;
+	return {x: x0 - 30, y: y0 - 30, w: x1 - x0 + 60, h: y1 - y0 + 60};
+}
+
+function exportSVG() {
+	render();
+	const b = drawingBounds();
+	if (!b) return null;
+	let h = '';
+	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), false, true);
+	for (const l of doc.links) h += linkSVG(l, false, true);
+	return {b, text: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x)} ${r1(b.y)} ${r1(b.w)} ${r1(b.h)}" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" font-family='${FONT}'>`
+		+ `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#ffffff"/>${h}</svg>\n`};
+}
+
+function downloadSVG() {
+	const e = exportSVG();
+	if (!e) return toast('Nothing to export yet.', 'err');
+	download(fileName('.svg'), new Blob([e.text], {type: 'image/svg+xml'}));
+}
+
+function downloadPNG() {
+	const e = exportSVG();
+	if (!e) return toast('Nothing to export yet.', 'err');
+	const img = new Image(), scale = 2;
+	img.onload = () => {
+		const c = document.createElement('canvas');
+		c.width = Math.ceil(e.b.w * scale); c.height = Math.ceil(e.b.h * scale);
+		const ctx = c.getContext('2d');
+		ctx.scale(scale, scale); ctx.drawImage(img, 0, 0);
+		c.toBlob(blob => download(fileName('.png'), blob), 'image/png');
+	};
+	img.onerror = () => toast('Could not draw the PNG.', 'err');
+	img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(e.text);
+}
+
+// ---------- view ----------
+function toWorld(e) {
+	const r = canvas.getBoundingClientRect();
+	return {x: (e.clientX - r.left - view.x) / view.z, y: (e.clientY - r.top - view.y) / view.z};
+}
+
+function zoomAt(z, cx, cy) {
+	z = Math.min(3, Math.max(.2, z));
+	const wx = (cx - view.x) / view.z, wy = (cy - view.y) / view.z;
+	view.z = z; view.x = cx - wx * z; view.y = cy - wy * z;
+	render();
+}
+
+function fit() {
+	render();
+	const b = drawingBounds(), r = canvas.getBoundingClientRect();
+	if (!b || !r.width) { view = {x: 80, y: 60, z: 1}; render(); return; }
+	const z = Math.min(1.5, Math.max(.2, Math.min(r.width / b.w, r.height / b.h)));
+	view = {z, x: (r.width - b.w * z) / 2 - b.x * z, y: (r.height - b.h * z) / 2 - b.y * z};
+	render();
+}
+
+function viewCentre() {
+	const r = canvas.getBoundingClientRect();
+	return {x: (r.width / 2 - view.x) / view.z, y: (r.height / 2 - view.y) / view.z};
+}
+
+// ---------- editing actions ----------
+function addShape(type, at) {
+	const c = at || viewCentre();
+	const s = newShape(type, c.x - 90, c.y - 25);
+	if (!at) {
+		// Step down and right until the new shape covers nothing.
+		const L = layout(s);
+		const hits = () => doc.shapes.some(o => { const M = LAY.get(o.id) || layout(o);
+			return s.x < o.x + M.W + 10 && s.x + L.W + 10 > o.x && s.y < o.y + M.H + 10 && s.y + L.H + 10 > o.y; });
+		for (let i = 0; i < 40 && hits(); i++) { s.y += 30; if (i % 8 === 7) { s.x += 60; s.y -= 240; } }
+	}
+	lastType = type;
+	change(() => doc.shapes.push(s));
+	sel = new Set([s.id]); render(); renderPanel();
+	return s;
+}
+
+function deleteSelected() {
+	if (!sel.size) return;
+	change(() => {
+		doc.shapes = doc.shapes.filter(s => !sel.has(s.id));
+		const ids = new Set(doc.shapes.map(s => s.id));
+		doc.links = doc.links.filter(l => !sel.has(l.id) && ids.has(l.from) && ids.has(l.to));
+	});
+	sel = new Set(); render(); renderPanel();
+}
+
+function copySelected() {
+	const shapes = selShapes();
+	if (!shapes.length) return false;
+	const ids = new Set(shapes.map(s => s.id));
+	clipboard = JSON.stringify({shapes, links: doc.links.filter(l => ids.has(l.from) && ids.has(l.to))});
+	return true;
+}
+
+function paste() {
+	if (!clipboard) return;
+	const c = JSON.parse(clipboard), map = {};
+	for (const s of c.shapes) { map[s.id] = uid('s'); s.id = map[s.id]; s.x += 30; s.y += 30; }
+	for (const l of c.links) { l.id = uid('l'); l.from = map[l.from]; l.to = map[l.to]; l.pts = (l.pts || []).map(p => [p[0] + 30, p[1] + 30]); }
+	change(() => { doc.shapes.push(...c.shapes); doc.links.push(...c.links); });
+	clipboard = JSON.stringify(c);          // the next paste lands further on
+	sel = new Set(c.shapes.map(s => s.id)); render(); renderPanel();
+}
+
+function duplicate() { if (copySelected()) paste(); }
+
+function alignSelected(how) {
+	const shapes = selShapes();
+	if (shapes.length < 2) return;
+	const box = s => ({x: s.x, y: s.y, w: LAY.get(s.id).W, h: LAY.get(s.id).H});
+	const bs = shapes.map(box);
+	const minX = Math.min(...bs.map(b => b.x)), maxX = Math.max(...bs.map(b => b.x + b.w));
+	const minY = Math.min(...bs.map(b => b.y)), maxY = Math.max(...bs.map(b => b.y + b.h));
+	change(() => shapes.forEach((s, i) => {
+		const b = bs[i];
+		if (how === 'left') s.x = minX;
+		if (how === 'right') s.x = maxX - b.w;
+		if (how === 'hcentre') s.x = Math.round((minX + maxX) / 2 - b.w / 2);
+		if (how === 'top') s.y = minY;
+		if (how === 'bottom') s.y = maxY - b.h;
+		if (how === 'vcentre') s.y = Math.round((minY + maxY) / 2 - b.h / 2);
+	}));
+	if (how === 'hspread' || how === 'vspread') {
+		const k = how === 'hspread' ? 'x' : 'y', size = how === 'hspread' ? 'w' : 'h';
+		const order = shapes.map((s, i) => ({s, b: bs[i]})).sort((a, b) => a.b[k] - b.b[k]);
+		const first = order[0].b[k], last = order[order.length - 1].b[k] + order[order.length - 1].b[size];
+		const used = order.reduce((n, o) => n + o.b[size], 0);
+		const gap = (last - first - used) / (order.length - 1);
+		change(() => { let at = first; for (const o of order) { o.s[k] = Math.round(at); at += o.b[size] + gap; } });
+	}
+}
+
+// ---------- pointer ----------
+// Selected shapes, and the bend points of connections whose two ends both move with them.
+function moveStart() {
+	const ids = new Set(selShapes().map(s => s.id));
+	return {start: selShapes().map(s => ({s, x: s.x, y: s.y})),
+		links: doc.links.filter(l => ids.has(l.from) && ids.has(l.to) && l.pts && l.pts.length).map(l => ({l, pts: l.pts.map(p => p.slice())}))};
+}
+
+// Ctrl+drag: put copies of the selected shapes (and the lines between them) on the board and move those.
+function copyForDrag() {
+	const shapes = selShapes(), map = {};
+	const copies = shapes.map(s => { const c = JSON.parse(JSON.stringify(s)); c.id = map[s.id] = uid('s'); return c; });
+	const links = doc.links.filter(l => map[l.from] && map[l.to]).map(l => Object.assign(JSON.parse(JSON.stringify(l)), {id: uid('l'), from: map[l.from], to: map[l.to]}));
+	doc.shapes.push(...copies); doc.links.push(...links);
+	sel = new Set(copies.map(s => s.id));
+}
+
+const snapV = v => snapOn ? Math.round(v / GRID) * GRID : Math.round(v);
+
+// The board is redrawn on every press, so the browser never sees a whole click on one element
+// and sends no click or dblclick. Double presses are found here instead.
+let lastDown = null;
+
+canvas.addEventListener('pointerdown', e => {
+	finishEdit();
+	commitPanel();
+	const now = performance.now();
+	const dbl = e.button === 0 && lastDown && now - lastDown.t < 450 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 6;
+	lastDown = dbl ? null : {t: now, x: e.clientX, y: e.clientY};
+	if (dbl) { const t = e.target; setTimeout(() => onDouble(t, e), 0); return; }
+	const w = toWorld(e), t = e.target;
+	if (e.button === 1 || (e.button === 0 && spaceDown)) {
+		drag = {kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: true};
+	} else if (e.button !== 0) {
+		return;
+	} else if (t.closest('[data-port]')) {
+		const id = t.closest('[data-port]').dataset.port, s = byId(id), L = LAY.get(id);
+		const p = [s.x + L.W / 2, s.y + L.H / 2];
+		drag = {kind: 'link', from: id, x0: p[0], y0: p[1], x: w.x, y: w.y};
+	} else if (t.closest('[data-handle]')) {
+		const id = t.closest('[data-handle]').dataset.handle, L = LAY.get(id);
+		drag = {kind: 'resize', id, before: snap(), sx: w.x, sy: w.y, w0: L.W, h0: L.H, minH0: byId(id).minH || 0};
+	} else if (t.closest('[data-yn]')) {
+		const g = t.closest('[data-yn]'), id = g.dataset.yn;
+		if (!sel.has(id)) { sel = new Set([id]); renderPanel(); }
+		drag = {kind: 'yn', id, letter: g.dataset.letter, before: snap(), sx: w.x, sy: w.y, x: w.x, y: w.y, moved: false};
+	} else if (t.closest('[data-bend]')) {
+		const el = t.closest('[data-bend]');
+		drag = {kind: 'bend', id: el.dataset.bend, i: +el.dataset.i, before: snap(), sx: w.x, sy: w.y, moved: false};
+	} else if (t.closest('[data-addbend]')) {
+		const el = t.closest('[data-addbend]'), id = el.dataset.addbend, g = GEOM.get(id), hd = g && g.handles[+el.dataset.i];
+		if (hd) drag = {kind: 'bend', id, add: hd, before: snap(), sx: w.x, sy: w.y, moved: false};
+	} else if (t.closest('[data-shape]')) {
+		const id = t.closest('[data-shape]').dataset.shape, copy = e.ctrlKey || e.metaKey;
+		let toggleOff = null;
+		if (e.shiftKey) sel.has(id) ? sel.delete(id) : sel.add(id);
+		else if (copy) { if (sel.has(id)) toggleOff = id; else sel.add(id); }
+		else if (!sel.has(id)) sel = new Set([id]);
+		drag = Object.assign({kind: 'move', before: snap(), sx: w.x, sy: w.y, moved: false, copy, toggleOff}, moveStart());
+		renderPanel();
+	} else if (t.closest('[data-link]')) {
+		const id = t.closest('[data-link]').dataset.link;
+		if (e.shiftKey || e.ctrlKey || e.metaKey) sel.has(id) ? sel.delete(id) : sel.add(id);
+		else sel = new Set([id]);
+		drag = null; renderPanel();
+	} else if (e.shiftKey) {
+		drag = {kind: 'box', x0: w.x, y0: w.y, x1: w.x, y1: w.y, base: new Set(sel)};
+	} else {
+		drag = {kind: 'pan', sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, moved: false};
+	}
+	if (drag) canvas.setPointerCapture(e.pointerId);
+	if (drag && drag.kind === 'pan') canvas.classList.add('panning');
+	render();
+});
+
+canvas.addEventListener('pointermove', e => {
+	if (!drag) return;
+	const w = toWorld(e);
+	if (drag.kind === 'pan') {
+		const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+		if (Math.hypot(dx, dy) > 3) drag.moved = true;
+		view.x = drag.vx + dx; view.y = drag.vy + dy;
+	} else if (drag.kind === 'move') {
+		const dx = w.x - drag.sx, dy = w.y - drag.sy;
+		if (!drag.moved && Math.hypot(dx, dy) * view.z < 3) return;
+		if (!drag.moved && drag.copy && selShapes().length) {
+			copyForDrag();
+			Object.assign(drag, moveStart());
+			canvas.classList.add('copying');
+			renderPanel();
+		}
+		drag.moved = true;
+		for (const o of drag.start) { o.s.x = snapV(o.x + dx); o.s.y = snapV(o.y + dy); }
+		if (drag.start.length) {
+			const o = drag.start[0], mx = o.s.x - o.x, my = o.s.y - o.y;
+			for (const k of drag.links) k.l.pts = k.pts.map(p => [p[0] + mx, p[1] + my]);
+		}
+	} else if (drag.kind === 'yn') {
+		drag.x = w.x; drag.y = w.y;
+		if (Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z > 3) drag.moved = true;
+	} else if (drag.kind === 'bend') {
+		const l = byId(drag.id);
+		if (!l) return;
+		if (!drag.moved && Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z < 3) return;
+		if (!drag.moved && drag.add) {
+			// First move of a "drag to bend" ring: make the bend point it stands for.
+			if (drag.add.freeze && !(l.pts || []).length) l.pts = drag.add.freeze.map(p => p.slice());
+			l.pts = l.pts || [];
+			l.pts.splice(drag.add.leg, 0, [w.x, w.y]);
+			drag.i = drag.add.leg;
+		}
+		drag.moved = true;
+		l.pts[drag.i] = [snapV(w.x), snapV(w.y)];
+	} else if (drag.kind === 'resize') {
+		const s = byId(drag.id);
+		s.w = Math.max(60, Math.round(drag.w0 + w.x - drag.sx));
+		if (Math.abs(w.y - drag.sy) > 4 || drag.tall) { drag.tall = true; s.minH = Math.max(0, Math.round(drag.h0 + w.y - drag.sy)); }
+	} else if (drag.kind === 'link') {
+		drag.x = w.x; drag.y = w.y;
+		temp = `<line x1="${r1(drag.x0)}" y1="${r1(drag.y0)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
+	} else if (drag.kind === 'box') {
+		drag.x1 = w.x; drag.y1 = w.y;
+		const x = Math.min(drag.x0, w.x), y = Math.min(drag.y0, w.y), bw = Math.abs(w.x - drag.x0), bh = Math.abs(w.y - drag.y0);
+		sel = new Set(drag.base);
+		for (const s of doc.shapes) {
+			const L = LAY.get(s.id);
+			if (s.x < x + bw && s.x + L.W > x && s.y < y + bh && s.y + L.H > y) sel.add(s.id);
+		}
+		temp = `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(bw)}" height="${r1(bh)}" fill="rgba(37,99,235,.08)" stroke="#2563eb" stroke-dasharray="4 3" pointer-events="none"/>`;
+	}
+	render();
+});
+
+canvas.addEventListener('pointerup', e => {
+	if (!drag) return;
+	const d = drag;
+	drag = null; temp = '';
+	canvas.classList.remove('panning', 'copying');
+	if (d.kind === 'pan' && !d.moved) { sel = new Set(); renderPanel(); }
+	if (d.kind === 'move' && d.moved) { pushUndo(d.before); renderPanel(); }
+	if (d.kind === 'move' && !d.moved && d.toggleOff) { sel.delete(d.toggleOff); renderPanel(); }
+	if (d.kind === 'bend' && d.moved) { pushUndo(d.before); renderPanel(); }
+	if (d.kind === 'yn' && d.moved) {
+		// Drop the letter on the nearest corner; if the other letter is there, it takes this one's old corner.
+		const s = byId(d.id), L = LAY.get(d.id);
+		if (s && L) {
+			let best = null, bd = Infinity;
+			for (const c of CORNERS) { const p = ynPos(s, L, c), dist = Math.hypot(p[0] - d.x, p[1] - d.y); if (dist < bd) { bd = dist; best = c; } }
+			const other = d.letter === 'Y' ? 'N' : 'Y', from = s.yn[d.letter];
+			if (best && bd < Math.max(80, (L.W + L.H) / 3) && best !== from) {
+				if (s.yn[other] === best) s.yn[other] = from;
+				s.yn[d.letter] = best;
+				pushUndo(d.before);
+			}
+		}
+	}
+	if (d.kind === 'resize') { pushUndo(d.before); renderPanel(); }
+	if (d.kind === 'box') renderPanel();
+	if (d.kind === 'link') {
+		const el = document.elementFromPoint(e.clientX, e.clientY);
+		const target = el && el.closest && el.closest('[data-shape]');
+		const to = target ? target.dataset.shape : null;
+		if (to && to !== d.from) {
+			if (doc.links.some(l => l.from === d.from && l.to === to)) toast('Those two are already connected.');
+			else {
+				const l = newLink(d.from, to);
+				change(() => doc.links.push(l));
+				sel = new Set([l.id]); renderPanel();
+			}
+		}
+	}
+	render();
+});
+
+function onDouble(t, e) {
+	if (t.closest('[data-bend]')) {
+		const el = t.closest('[data-bend]'), l = byId(el.dataset.bend);
+		if (l) change(() => l.pts.splice(+el.dataset.i, 1));
+		renderPanel();
+	}
+	else if (t.closest('[data-addbend]') || t.closest('[data-yn]')) return;
+	else if (t.closest('[data-shape]')) startEdit(t.closest('[data-shape]').dataset.shape);
+	else if (t.closest('[data-link]')) startEdit(t.closest('[data-link]').dataset.link);
+	else { const w = toWorld(e); const s = addShape(lastType, {x: w.x, y: w.y}); startEdit(s.id, true); }
+}
+
+canvas.addEventListener('wheel', e => {
+	e.preventDefault();
+	const r = canvas.getBoundingClientRect();
+	if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomAt(view.z * Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top);
+	else { view.x -= e.deltaX; render(); }
+}, {passive: false});
+
+// ---------- keyboard ----------
+const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
+document.addEventListener('keydown', e => {
+	const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+	if (mod && k === 's') { e.preventDefault(); finishEdit(); saveFile(e.shiftKey); return; }
+	if (mod && k === 'o') { e.preventDefault(); finishEdit(); openFile(); return; }
+	if (mod && (e.key === '\\' || e.code === 'Backslash' || e.code === 'IntlBackslash')) { e.preventDefault(); ui.panel = !ui.panel; applyUI(); return; }
+	if (typing(e)) { if (e.key === 'Escape') e.target.blur(); return; }
+	if (e.key === ' ') { spaceDown = true; e.preventDefault(); return; }
+	if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+	if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+	if (mod && k === 'a') { e.preventDefault(); sel = new Set(doc.shapes.map(s => s.id)); render(); renderPanel(); return; }
+	if (mod && k === 'c') { copySelected(); return; }
+	if (mod && k === 'x') { if (copySelected()) deleteSelected(); return; }
+	if (mod && k === 'v') { paste(); return; }
+	if (mod && k === 'd') { e.preventDefault(); duplicate(); return; }
+	if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
+	if (e.key === 'Escape') { sel = new Set(); render(); renderPanel(); return; }
+	if (e.key === 'Enter' && sel.size === 1) { e.preventDefault(); startEdit([...sel][0]); return; }
+	const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+	if (arrows[e.key] && selShapes().length) {
+		e.preventDefault();
+		const step = e.shiftKey ? GRID * 5 : snapOn ? GRID : 1;
+		change(() => selShapes().forEach(s => { s.x += arrows[e.key][0] * step; s.y += arrows[e.key][1] * step; }));
+	}
+});
+document.addEventListener('keyup', e => { if (e.key === ' ') spaceDown = false; });
+
+// ---------- side panel ----------
+const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
+const same = (list, k) => list.every(o => o[k] === list[0][k]) ? list[0][k] : '';
+
+function swatches() {
+	return `<div class="swatches">${COLORS.map((c, i) => `<button data-act="color" data-c="${i}" title="Colour ${i + 1}" style="background:${c.fill};border-color:${c.stroke}"></button>`).join('')}</div>`;
+}
+
+function shapeFields(list) {
+	const one = list.length === 1 ? list[0] : null;
+	const type = same(list, 'type');
+	let h = '';
+	if (one) {
+		h += `<div class="f"><label>Header</label><input type="text" data-f="header" value="${esc(one.header)}" placeholder="Title of the shape"></div>`;
+		h += `<div class="f"><label>Items, one per line</label><textarea data-f="items" rows="6" placeholder="First item&#10;Second item">${esc(one.items.join('\n'))}</textarea></div>`;
+	}
+	h += `<div class="two"><div class="f"><label>Shape</label><select data-f="type">${type ? '' : opt('', '', '(mixed)')}${Object.entries(TYPES).map(([k, t]) => opt(k, type, t.label)).join('')}</select></div>`;
+	h += `<div class="f"><label>Width</label><input type="number" data-f="w" min="40" step="10" value="${same(list, 'w')}"></div></div>`;
+	h += `<div class="f"><label>Colour</label>${swatches()}</div>`;
+	h += `<div class="three"><div class="f"><label>Fill</label><input type="color" data-f="fill" value="${/^#[0-9a-f]{6}$/i.test(same(list, 'fill')) ? same(list, 'fill') : '#ffffff'}"></div>`;
+	h += `<div class="f"><label>Border</label><input type="color" data-f="stroke" value="${same(list, 'stroke') || '#475569'}"></div>`;
+	h += `<div class="f"><label>Text</label><input type="color" data-f="color" value="${same(list, 'color') || '#0f172a'}"></div></div>`;
+	h += `<div class="three"><div class="f"><label>Text align</label><select data-f="align">${opt('center', same(list, 'align'), 'Centre')}${opt('left', same(list, 'align'), 'Left')}</select></div>`;
+	h += `<div class="f"><label>Item marks</label><select data-f="bullets">${opt('none', same(list, 'bullets'), 'None')}${opt('dot', same(list, 'bullets'), '• Dots')}${opt('num', same(list, 'bullets'), '1. Numbers')}</select></div>`;
+	h += `<div class="f"><label>Min height</label><input type="number" data-f="minH" min="0" step="10" value="${same(list, 'minH')}"></div></div>`;
+	h += `<label class="check"><input type="checkbox" data-f="divider"${list.every(s => s.divider) ? ' checked' : ''}> Line under the header</label>`;
+	if (list.some(s => s.type === 'diamond'))
+		h += `<label class="check"><input type="checkbox" data-f="showYN"${list.every(s => s.type !== 'diamond' || s.showYN !== false) ? ' checked' : ''}> Y and N at the corners (drag them to move)</label>`;
+	return h;
+}
+
+function renderPanel() {
+	commitPanel();
+	const shapes = selShapes(), links = selLinks();
+	let h = '';
+	if (shapes.length === 1 && !links.length) {
+		h += `<div class="sec"><h2>Shape</h2>${shapeFields(shapes)}
+			<div class="row"><button data-act="dup" title="Ctrl+D">Duplicate</button><button data-act="front">To front</button><button data-act="back">To back</button></div>
+			<div class="row"><button data-act="del" class="danger" title="Delete">Delete</button></div></div>`;
+	} else if (links.length === 1 && !shapes.length) {
+		const l = links[0], a = byId(l.from), b = byId(l.to);
+		h += `<div class="sec"><h2>Connection</h2>
+			<div class="hint">From <b>${esc(a.header || TYPES[a.type].label)}</b> to <b>${esc(b.header || TYPES[b.type].label)}</b></div>
+			<div class="f"><label>Label</label><input type="text" data-f="label" data-kind="link" value="${esc(l.label)}" placeholder="Text on the line"></div>
+			<div class="f"><label>Route</label><select data-f="style" data-kind="link">${opt('straight', l.style, 'Straight')}${opt('elbow', l.style, 'Right angles')}${opt('curve', l.style, 'Curved')}</select></div>
+			<div class="two"><div class="f"><label>Start</label><select data-f="start" data-kind="link">${opt('none', l.start, 'Nothing')}${opt('arrow', l.start, 'Arrow')}${opt('open', l.start, 'Open arrow')}</select></div>
+			<div class="f"><label>End</label><select data-f="end" data-kind="link">${opt('none', l.end, 'Nothing')}${opt('arrow', l.end, 'Arrow')}${opt('open', l.end, 'Open arrow')}</select></div></div>
+			<div class="f"><label>Colour</label><div class="swatches">${LINE_COLORS.map(c => `<button data-act="lcolor" data-c="${c}" style="background:${c};border-color:${c === l.color ? '#2563eb' : 'transparent'}"></button>`).join('')}</div></div>
+			<div class="two"><div class="f"><label>Thickness</label><input type="number" data-f="width" data-kind="link" min="0.5" max="8" step="0.5" value="${l.width}"></div>
+			<label class="check" style="align-self:end;padding-bottom:6px"><input type="checkbox" data-f="dashed" data-kind="link"${l.dashed ? ' checked' : ''}> Dashed</label></div>
+			<div class="hint">${l.pts && l.pts.length
+				? `${l.pts.length} bend point${l.pts.length > 1 ? 's' : ''}. Drag a dot to move it, double-click it to remove it.`
+				: (l.style === 'straight' ? 'Goes straight across.' : 'Goes around shapes by itself.') + ' Drag the small ring on the line to bend it by hand.'}</div>
+			${l.pts && l.pts.length ? '<div class="row"><button data-act="unbend">Automatic route</button></div>' : ''}
+			<div class="row"><button data-act="reverse">Reverse direction</button><button data-act="del" class="danger">Delete</button></div></div>`;
+	} else if (sel.size) {
+		h += `<div class="sec"><h2>${shapes.length} shapes${links.length ? `, ${links.length} connections` : ''}</h2>`;
+		if (shapes.length) {
+			h += shapeFields(shapes);
+			if (shapes.length > 1) h += `<div class="f"><label>Line up</label>
+				<div class="row"><button data-act="align" data-how="left">Left</button><button data-act="align" data-how="hcentre">Centre</button><button data-act="align" data-how="right">Right</button><button data-act="align" data-how="hspread" title="Even gaps across">↔</button></div>
+				<div class="row"><button data-act="align" data-how="top">Top</button><button data-act="align" data-how="vcentre">Middle</button><button data-act="align" data-how="bottom">Bottom</button><button data-act="align" data-how="vspread" title="Even gaps down">↕</button></div></div>`;
+		}
+		h += `<div class="row"><button data-act="dup">Duplicate</button><button data-act="del" class="danger">Delete</button></div></div>`;
+	} else {
+		h += `<div class="sec"><h2>Diagram</h2><div class="hint">${doc.shapes.length} shapes, ${doc.links.length} connections.</div>
+			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div></div>`;
+	}
+	h += `<div class="sec"><h2>How to</h2><div class="hint"><ul>
+		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
+		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
+		<li>Drag a blue <b>●</b> onto another shape to connect them. Lines go around shapes; select one and drag its small rings to bend it.</li>
+		<li><kbd>Ctrl</kbd>+drag a shape to copy it.</li>
+		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
+		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>
+		<li><kbd>Del</kbd> delete · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy, paste · arrows nudge · <kbd>Enter</kbd> edit text</li>
+		<li>Your work is kept in this browser between visits. <b>Save</b> writes a <code>.json</code> file you can open again; SVG and PNG are pictures.</li>
+		</ul></div></div>`;
+	panel.innerHTML = h;
+}
+
+function focusField(f) {
+	const el = panel.querySelector(`[data-f="${f}"]`);
+	if (el) { el.focus(); if (el.select) el.select(); }
+}
+
+// Panel edits change the drawing at once; one undo step per field visit.
+function applyField(el) {
+	const f = el.dataset.f;
+	if (!f) return;
+	const list = el.dataset.kind === 'link' ? selLinks() : selShapes();
+	const v = el.type === 'checkbox' ? el.checked : el.value;
+	for (const o of list) {
+		if (f === 'items') o.items = v.split('\n');
+		else if (f === 'w') { if (+v >= 40) o.w = +v; }
+		else if (f === 'minH') o.minH = Math.max(0, +v || 0);
+		else if (f === 'width') { if (+v > 0) o.width = +v; }
+		else if (f === 'type') { if (v) o.type = v; }
+		else o[f] = v;
+	}
+	if (f === 'style') lastLinkStyle = v;
+	if (f === 'type' && v) lastType = v;
+	render();
+}
+
+function commitPanel() {
+	if (panelBefore === null) return;
+	for (const s of doc.shapes) s.items = s.items.filter(t => t.trim() !== '');
+	pushUndo(panelBefore);
+	panelBefore = null;
+	render();
+}
+
+panel.addEventListener('focusin', e => { if (e.target.dataset.f && panelBefore === null) panelBefore = snap(); });
+panel.addEventListener('focusout', e => { if (e.target.dataset.f) commitPanel(); });
+panel.addEventListener('input', e => applyField(e.target));
+panel.addEventListener('change', e => {
+	if (e.target.id === 'defStyle') { lastLinkStyle = e.target.value; return; }
+	applyField(e.target);
+	if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') { commitPanel(); renderPanel(); }
+});
+panel.addEventListener('click', e => {
+	const b = e.target.closest('[data-act]');
+	if (!b) return;
+	const act = b.dataset.act;
+	if (act === 'color') {
+		const c = COLORS[+b.dataset.c];
+		lastColor = +b.dataset.c;
+		change(() => selShapes().forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
+	}
+	if (act === 'lcolor') change(() => selLinks().forEach(l => { l.color = b.dataset.c; }));
+	if (act === 'del') deleteSelected();
+	if (act === 'dup') duplicate();
+	if (act === 'front' || act === 'back') change(() => {
+		const moving = selShapes(), rest = doc.shapes.filter(s => !sel.has(s.id));
+		doc.shapes = act === 'front' ? [...rest, ...moving] : [...moving, ...rest];
+	});
+	if (act === 'reverse') change(() => selLinks().forEach(l => { [l.from, l.to] = [l.to, l.from]; [l.start, l.end] = [l.end, l.start]; l.pts = (l.pts || []).reverse(); }));
+	if (act === 'unbend') change(() => selLinks().forEach(l => { l.pts = []; }));
+	if (act === 'align') alignSelected(b.dataset.how);
+	renderPanel();
+});
+
+// ---------- header bar ----------
+$('#shapeBar').innerHTML = Object.entries(TYPES).map(([k, t]) =>
+	`<button data-type="${k}" title="Add a ${t.label.toLowerCase()} shape"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('');
+$('#shapeBar').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) { finishEdit(); const s = addShape(b.dataset.type); startEdit(s.id, true); } });
+$('#title').addEventListener('focus', () => { panelBefore = snap(); });
+$('#title').addEventListener('input', e => { doc.title = e.target.value; render(); });
+$('#title').addEventListener('change', () => commitPanel());
+$('#title').addEventListener('blur', () => commitPanel());
+$('#newBtn').onclick = () => {
+	if (doc.shapes.length && !confirm('Start an empty diagram? The current one stays in Undo only until you reload, so save it first if you want to keep it.')) return;
+	const before = snap();
+	doc = {version: 1, title: 'Untitled diagram', shapes: [], links: []};
+	fileHandle = null; savedSnap = null; sel = new Set();
+	undoStack.push(before); redoStack = [];
+	$('#title').value = doc.title;
+	keepLocal(); view = {x: 80, y: 60, z: 1}; render(); renderPanel();
+};
+$('#openBtn').onclick = openFile;
+$('#saveBtn').onclick = () => saveFile(false);
+$('#saveAsBtn').onclick = () => saveFile(true);
+$('#svgBtn').onclick = downloadSVG;
+$('#pngBtn').onclick = downloadPNG;
+$('#undoBtn').onclick = undo;
+$('#redoBtn').onclick = redo;
+$('#snapBtn').onclick = () => { snapOn = !snapOn; render(); };
+$('#zoomIn').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z * 1.2, r.width / 2, r.height / 2); };
+$('#zoomOut').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z / 1.2, r.width / 2, r.height / 2); };
+$('#zoomFit').onclick = fit;
+$('#fileInput').onchange = e => { if (e.target.files[0]) openPlainFile(e.target.files[0]); e.target.value = ''; };
+
+// Drop a diagram file anywhere on the page to open it.
+let dropDepth = 0;
+document.addEventListener('dragenter', e => { if ([...e.dataTransfer.types].includes('Files')) { dropDepth++; document.body.classList.add('dropping'); } });
+document.addEventListener('dragleave', () => { if (--dropDepth <= 0) { dropDepth = 0; document.body.classList.remove('dropping'); } });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', async e => {
+	e.preventDefault(); dropDepth = 0; document.body.classList.remove('dropping');
+	const item = [...e.dataTransfer.items].find(i => i.kind === 'file');
+	if (!item) return;
+	if (item.getAsFileSystemHandle) {
+		const h = await item.getAsFileSystemHandle();
+		if (h && h.kind === 'file') {
+			try { const f = await h.getFile(); loadDoc(JSON.parse(await f.text()), h); toast('Opened ' + f.name, 'ok'); }
+			catch (err) { toast('Could not open: ' + err.message, 'err'); }
+			return;
+		}
+	}
+	openPlainFile(item.getAsFile());
+});
+window.addEventListener('resize', render);
+
+// ---------- typing on the shape ----------
+// A text box laid over the shape (or the line's label) in the same font. The drawing
+// follows as you type; the whole visit is one undo step.
+function startEdit(id, selectAll = false) {
+	finishEdit();
+	commitPanel();
+	const o = byId(id);
+	if (!o) return;
+	const kind = doc.shapes.includes(o) ? 'shape' : 'link';
+	sel = new Set([id]);
+	const el = document.createElement('div');
+	el.id = 'editor'; el.className = kind; el.spellcheck = false;
+	try { el.contentEditable = 'plaintext-only'; } catch (e) { el.contentEditable = 'true'; }
+	if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
+	el.textContent = kind === 'shape' ? [o.header, ...o.items].join('\n') : (o.label || '');
+	board.append(el);
+	editing = {kind, id, el, before: snap()};
+	el.addEventListener('input', () => { readEdit(editing); render(); syncPanel(); });
+	// Clicking into the panel keeps the panel as it is, so the field clicked on stays there.
+	el.addEventListener('blur', e => finishEdit(!!(e.relatedTarget && panel.contains(e.relatedTarget))));
+	el.addEventListener('keydown', e => {
+		if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); finishEdit(); }
+	});
+	el.addEventListener('pointerdown', e => e.stopPropagation());
+	render(); renderPanel();
+	el.focus();
+	const r = document.createRange();
+	r.selectNodeContents(el);
+	if (!selectAll) r.collapse(false);
+	const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+
+function readEdit(ed) {
+	const o = ed && byId(ed.id);
+	if (!o) return;
+	const t = ed.el.innerText.replace(/\r/g, '').replace(/\n$/, '');
+	if (ed.kind === 'shape') { const lines = t.split('\n'); o.header = lines[0]; o.items = lines.slice(1); }
+	else o.label = t;
+}
+
+function finishEdit(keepPanel = false) {
+	if (!editing) return;
+	const ed = editing;
+	editing = null;
+	readEdit(ed);
+	const o = byId(ed.id);
+	if (o && ed.kind === 'shape') { o.header = o.header.trim(); o.items = o.items.filter(t => t.trim() !== ''); }
+	if (o && ed.kind === 'link') o.label = o.label.replace(/\s+$/, '');
+	ed.el.remove();
+	pushUndo(ed.before);
+	render();
+	if (keepPanel) syncPanelFrom(o, ed.kind); else renderPanel();
+}
+
+function syncPanelFrom(o, kind) {
+	if (!o) return;
+	const f = n => panel.querySelector(`[data-f="${n}"]`);
+	if (kind === 'shape') { if (f('header')) f('header').value = o.header; if (f('items')) f('items').value = o.items.join('\n'); }
+	else if (f('label')) f('label').value = o.label;
+}
+
+// Keeps the panel's text fields in step while typing on the shape.
+function syncPanel() { if (editing) syncPanelFrom(byId(editing.id), editing.kind); }
+
+function placeEditor() {
+	if (!editing) return;
+	const o = byId(editing.id), el = editing.el;
+	if (!o) { editing.el.remove(); editing = null; return; }
+	let x, y, extra = '';
+	if (editing.kind === 'shape') {
+		const L = LAY.get(o.id);
+		x = o.x + (L.W - L.cw) / 2; y = L.top;
+		el.style.width = Math.max(30, L.cw) + 'px';
+		el.style.textAlign = o.align === 'left' ? 'left' : 'center';
+		el.style.color = o.color || '#0f172a';
+	} else {
+		const g = linkGeom(o);
+		if (!g) return;
+		[x, y] = midPoint(g);
+		extra = ' translate(-50%, -50%)';
+		el.style.color = o.color || '#475569';
+	}
+	el.style.transform = `translate(${r1(view.x)}px, ${r1(view.y)}px) scale(${view.z}) translate(${r1(x)}px, ${r1(y)}px)${extra}`;
+}
+
+// ---------- the side panel: shown or hidden, left or right ----------
+function applyUI() {
+	const lay = $('.layout');
+	lay.classList.toggle('left', ui.side === 'left');
+	lay.classList.toggle('nopanel', !ui.panel);
+	$('#panelBtn').classList.toggle('on', ui.panel);
+	$('#sideBtn').textContent = ui.side === 'left' ? 'Move right ⇥' : '⇤ Move left';
+	$('#sideBtn').title = ui.side === 'left' ? 'Put this panel on the right side' : 'Put this panel on the left side';
+	try { localStorage.setItem(UI_STORE, JSON.stringify({panel: ui.panel, side: ui.side})); } catch (e) { /* blocked */ }
+	render();
+}
+$('#panelBtn').onclick = () => { ui.panel = !ui.panel; applyUI(); };
+$('#hideBtn').onclick = () => { ui.panel = false; applyUI(); toast('Panel hidden. Ctrl+\\ or the Panel button brings it back.'); };
+$('#sideBtn').onclick = () => { ui.side = ui.side === 'left' ? 'right' : 'left'; applyUI(); };
+
+// ---------- start ----------
+function sample() {
+	const a = Object.assign(newShape('round', 0, 0, 1), {id: 'sa', header: 'Customer', items: ['Name', 'Email', 'Address'], align: 'left', bullets: 'dot'});
+	const b = Object.assign(newShape('round', 320, 0, 2), {id: 'sb', header: 'Order', items: ['Date', 'Total', 'Status'], align: 'left', bullets: 'dot'});
+	const c = Object.assign(newShape('diamond', 290, 190, 3), {id: 'sc', header: 'Paid?', w: 240});
+	const d = Object.assign(newShape('cylinder', 640, 0, 7), {id: 'sd', header: 'Orders table', items: ['kept 7 years']});
+	const e = Object.assign(newShape('note', 0, 220, 3), {id: 'se', header: 'Welcome', items: ['Click a shape to edit it on the right.', 'Drag a blue dot to connect.', 'Press New for an empty page.'], align: 'left'});
+	const l1 = Object.assign(newLink('sa', 'sb'), {label: 'places'});
+	const l2 = Object.assign(newLink('sb', 'sc'), {style: 'straight'});
+	const l3 = Object.assign(newLink('sb', 'sd'), {style: 'curve', dashed: true, label: 'saved in'});
+	return {version: 1, title: 'Example diagram', shapes: [a, b, c, d, e], links: [l1, l2, l3]};
+}
+
+(function start() {
+	let d = null;
+	try { d = JSON.parse(localStorage.getItem(STORE)); } catch (e) { d = null; }
+	try { doc = clean(d || sample()); } catch (e) { doc = clean(sample()); }
+	$('#title').value = doc.title;
+	applyUI(); renderPanel();
+	requestAnimationFrame(fit);
+})();

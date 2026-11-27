@@ -1,0 +1,236 @@
+# DrawTool: handoff
+
+A small diagram editor that runs in the browser. You draw shapes, give each a
+**header** and a list of **items** (plain text lines), and connect them with
+**lines that have arrows**. It is a standalone project: no build step, no
+server, no libraries.
+
+## Run it
+
+Double-click `index.html`. Edge or Chrome works best, because Save writes
+straight to a file through the File System Access API. In other browsers Save
+downloads the file instead.
+
+Serving the folder also works, e.g. `python -m http.server 8777 --bind 127.0.0.1`,
+then open http://localhost:8777/. Note that the built-in browser pane of the
+Claude desktop app can't be driven on a `file://` page, so use a server like this
+when testing it there.
+
+## Files
+
+| File         | What it is |
+|--------------|------------|
+| `index.html` | The page: header bar, board, side panel, and all the CSS. Dark or light follows the system; the drawing paper is always light so it matches the exported pictures. |
+| `app.js`     | All the behaviour (about 1450 lines, plain JavaScript, no modules). |
+| `handoff.md` | This file. |
+| `.claude/launch.json` | Starts `python -m http.server 8777` for the browser pane. |
+
+## What it does
+
+- **Shapes:** rectangle, rounded rectangle, ellipse, circle, diamond, hexagon,
+  parallelogram, database (cylinder), note (folded corner), and text only
+  (no outline).
+  - You set a shape's width. Its height grows with the text, and "Min height"
+    can make it taller.
+  - Text wraps to fit inside each kind of shape.
+- **Text in a shape:** a header, then items, one per line.
+  - Type right on the shape: double-click it (or select it and press Enter).
+    The first line is the header, the next lines are items. The shape grows as
+    you type. Esc, Ctrl+Enter or a click outside finishes; the whole visit is
+    one undo step. The panel fields still work too.
+  - Double-clicking a line edits its label the same way.
+  - The header can have a line under it.
+  - Text can be centred or left-aligned.
+  - Items can be marked with dots or numbers.
+- **Diamonds** show a **Y** and an **N** at two of their four corners. Drag a
+  letter to another corner. Dropped on the other letter, they swap: the other
+  letter goes to the corner the dragged one came from. A panel checkbox hides
+  them. They are part of the SVG and PNG export.
+- **Colours:** 8 preset colour pairs, plus pickers for fill, border and text.
+- **Connections:** drag a blue port (●) on a shape onto another shape.
+  Dropping it on empty space does nothing (it used to make a copy; that is
+  now Ctrl+drag).
+  - Routes: straight, right angles, or curved.
+  - Right-angle and curved lines go around other shapes by themselves.
+    Straight lines go straight across.
+  - Bend points: select a line and drag one of its small rings to bend it
+    there. A filled dot is a bend point: drag it, or double-click it to remove
+    it. "Automatic route" in the panel removes them all. On a right-angle line
+    the first drag keeps the automatic route's corners as bend points.
+  - When you move both shapes of a line together, its bend points move along.
+  - Each end can have nothing, an arrow, or an open arrow.
+  - A connection can have a label, a colour, a thickness, and a dashed line.
+  - "Reverse direction" swaps the two ends.
+  - Lines end on the real outline of each shape (ray against outline polygon).
+- **Editing:**
+  - select, Shift-click or Shift-drag to select several (Ctrl-click also
+    adds or removes one)
+  - move (snaps to a 10 px grid when Snap is on)
+  - Ctrl+drag a shape to copy it (all selected shapes, with the lines between
+    them); the originals stay where they were
+  - resize with the handle at the bottom right
+  - duplicate, copy/paste, delete, arrow keys to nudge
+  - to front, to back
+  - line up several shapes left, centre, right, top, middle or bottom, or
+    space them evenly
+  - undo and redo, 200 steps
+- **View:** drag empty space to pan (or Space+drag, or the middle mouse
+  button), the wheel to zoom, and Fit.
+- **Side panel:** "Hide ✕" and "Move left / Move right" sit at its top; the
+  **Panel** button at the right of the header bar (or Ctrl+\) shows it again.
+  The choice is kept in `localStorage` (`drawtool.ui`).
+- **Files:**
+  - Your work is kept in `localStorage` (`drawtool.doc`) between visits.
+  - Save and Save as write a `.json` diagram; Open reads one, or drop a file on
+    the page.
+  - SVG and PNG (2×) download a picture of the drawing on white.
+- **Example:** the first visit shows an example diagram, and New clears it.
+
+### Shortcuts
+
+| Keys | What they do |
+|------|--------------|
+| Del | Delete |
+| Ctrl+D | Duplicate |
+| Ctrl+C / X / V | Copy, cut, paste |
+| Ctrl+A | Select all |
+| Ctrl+Z | Undo |
+| Ctrl+Y or Ctrl+Shift+Z | Redo |
+| Ctrl+S | Save |
+| Ctrl+Shift+S | Save as |
+| Ctrl+O | Open |
+| Enter | Type on the selected shape or line |
+| Esc | Finish typing; otherwise deselect |
+| Ctrl+\ | Hide or show the side panel |
+| Ctrl+drag a shape | Copy it |
+| Double-click a shape or line | Type on it |
+| Double-click a bend point | Remove it |
+| Double-click empty space | Add a shape and type on it |
+
+## File format
+
+```json
+{
+	"version": 1, "app": "DrawTool", "title": "Example diagram",
+	"shapes": [
+		{"id": "sa", "type": "round", "x": 0, "y": 0, "w": 180, "minH": 0,
+		 "header": "Customer", "items": ["Name", "Email"],
+		 "fill": "#dbeafe", "stroke": "#2563eb", "color": "#0f172a",
+		 "align": "left", "bullets": "dot", "divider": true,
+		 "yn": {"Y": "bottom", "N": "right"}, "showYN": true}
+	],
+	"links": [
+		{"id": "l1", "from": "sa", "to": "sb", "style": "elbow", "start": "none", "end": "arrow",
+		 "dashed": false, "label": "places", "color": "#475569", "width": 1.6,
+		 "pts": [[250, -60]]}
+	]
+}
+```
+
+- `yn` gives the corner (`top`, `right`, `bottom` or `left`) of the Y and
+  the N. Every shape has it, but only diamonds draw it.
+- `pts` are the bend points in drawing coordinates; empty means an automatic
+  route. Older files without these fields load fine.
+
+- `type` is one of `rect`, `round`, `ellipse`, `circle`, `diamond`,
+  `hexagon`, `parallelogram`, `cylinder`, `note` or `text`.
+- `style` is `straight`, `elbow` or `curve`.
+- `start` and `end` are `none`, `arrow` or `open`.
+- `bullets` is `none`, `dot` or `num`.
+- `clean()` in `app.js` fills in missing fields and drops connections to
+  shapes that don't exist, so hand-written files load safely.
+
+## How the code is laid out (`app.js`)
+
+- **State:** `doc` (title, shapes, links), `view` (pan x/y, zoom), `sel` (a
+  Set of selected ids, shared by shapes and links), the undo and redo stacks,
+  and `drag` (the current pointer gesture).
+- **`render()`** rebuilds the whole SVG from `doc` as a string on every change.
+  That is fast enough for hundreds of shapes, and the same string code is used
+  for the SVG export (`forExport`).
+- **`layout(s)`** measures and wraps text with a canvas (`textW`, `wrap`) and
+  returns the shape's real size and its lines. `contentWidth()` holds the
+  rules for how much room each kind of shape gives its text.
+- **Geometry:**
+  - `outline()` gives each shape as a polygon (ellipses as 64 points).
+  - `rayHit()` finds where a line leaves the outline.
+  - `linkGeom()` returns a line's geometry, cached per render in `GEOM`;
+    `buildGeom()` makes it. The result has a `kind` (`line`, `curve` = one
+    Bezier, `round` = right angles with rounded corners, `spline` = through
+    bend points), the `pts` it is drawn from, and `handles` (where the
+    "drag to bend" rings go, and which gap between bend points each fills).
+  - `autoRoute()` is the router: A* over a sparse grid made of every shape's
+    edges kept `MARGIN` (18 px) away, the two shapes' centres, and the channels
+    halfway between them. A state is a grid point plus a direction, so each
+    corner costs `BEND`, and lines leave and enter shapes straight on. Lines
+    may pass shapes no closer than `PAD` (6 px). If it finds nothing it falls
+    back to `simpleElbow()`. A render of 60 shapes and 60 lines takes about
+    9 ms.
+  - `elbowThrough()` draws right angles through bend points;
+    `splinePieces()` draws curves through them (Catmull-Rom).
+  - `pathD()` turns a geometry into SVG path text.
+  - `tipDir()` and `arrowHead()` draw the arrowheads.
+  - `midPoint()` places the label.
+- **Diamond letters:** `ynPos()` gives each corner's letter spot, `ynSVG()`
+  draws them (and, while one is dragged, the four drop targets).
+- **Typing on a shape:** `startEdit()` lays a `contenteditable` div
+  (`#editor`) over the shape in the same font, `placeEditor()` (called by
+  `render()`) keeps it in place while you zoom or the shape grows,
+  `readEdit()` copies its text into the shape as you type, and `finishEdit()`
+  tidies up and makes the undo step. While editing, the SVG text of that shape
+  is not drawn.
+- **Double-clicks:** the board is redrawn on every press, so the browser never
+  sees a whole click on one element and sends no `click` or `dblclick`.
+  `pointerdown` spots two presses within 450 ms and 6 px and calls
+  `onDouble()`.
+- **Side panel place:** `ui` (`panel`, `side`) and `applyUI()`, which sets
+  the classes `left` and `nopanel` on `.layout`.
+- **Undo:** take a snapshot, change things, then `pushUndo(before)`; the
+  `change(fn)` helper does all three. Panel fields edit live and make one undo
+  step per field visit (`panelBefore` and `commitPanel()`).
+- **The side panel** (`renderPanel()`) is rebuilt when the selection changes.
+  Its fields carry `data-f` (the field name) and `data-kind="link"` for
+  connections, and `applyField()` writes them back to the shapes or links.
+  Buttons carry `data-act`.
+- **Pointer gestures** (in `pointerdown`, `pointermove` and `pointerup`): `pan`,
+  `move` (with `copy` when Ctrl was held: `copyForDrag()` makes the copies on
+  the first move), `resize`, `link` (dragging from a port), `box`
+  (rubber-band selection), `bend` (moving or adding a bend point) and `yn`
+  (moving a diamond's letter).
+
+## State at handoff
+
+- Everything above works and was checked in a browser:
+  - adding each kind of shape
+  - editing the header and items, in the panel and on the shape
+  - connecting shapes by dragging a port; dropping on empty space adds nothing
+  - lines going around a shape placed between two others
+  - adding, moving and removing bend points
+  - Ctrl+drag copying, and undoing it
+  - dragging Y and N, and the swap
+  - hiding, showing and moving the panel, kept after reload
+  - undo and redo
+  - lining shapes up
+  - SVG export (with the Y and N), and the PNG image loading
+- No console errors.
+- Not tested by hand: the Save and Open file dialogs. They use the same code as
+  another editor where they work.
+- The folder is not a git repository yet.
+
+## Known limits
+
+- Lines don't avoid each other, so two automatic lines can share a stretch.
+- Routes keep 18 px from shapes; between two shapes closer than that, a line
+  goes around the outside.
+- While typing on a shape, the editor shows plain lines: no bullets, and no
+  gap or divider under the header. Only the first line on screen is bold, so
+  a header that wraps is bold on its first line only.
+
+## Ideas for next steps
+
+- A choice of which side a connection leaves from; lines that keep apart.
+- Bold or coloured single items, and a header icon or emoji.
+- Groups or frames (a big labelled box that moves what is inside it).
+- Several pages in one file; a list of recently opened files.
+- Import from simple text (e.g. `Customer -> Order: places`).
+- Touch support for tablets (the gestures already use pointer events).
