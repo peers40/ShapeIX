@@ -563,6 +563,7 @@ function shapeSVG(s, L, isSel, forExport) {
 function linkSVG(l, isSel, forExport) {
 	const g = linkGeom(l);
 	if (!g) return '';
+	if (!forExport && drag && drag.kind === 'reend' && drag.id === l.id && drag.moved) return '';   // drawn as a dashed line instead
 	const col = esc(l.color || '#475569');
 	const pts = g.pts.map(p => p.slice());
 	let heads = '';
@@ -596,6 +597,12 @@ function linkSVG(l, isSel, forExport) {
 		(l.pts || []).forEach((p, i) => {
 			h += `<circle class="bend" data-bend="${l.id}" data-i="${i}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="5.5"><title>Drag to move · double-click to remove</title></circle>`;
 		});
+		// Square at each end: drag it onto another shape to connect the line there.
+		const reending = drag && drag.kind === 'reend' && drag.id === l.id;
+		for (const [which, p] of [['from', g.pts[0]], ['to', g.pts[g.pts.length - 1]]]) {
+			if (reending && drag.which === which) continue;
+			h += `<rect class="endh" data-end="${l.id}" data-which="${which}" x="${r1(p[0] - 5)}" y="${r1(p[1] - 5)}" width="10" height="10" rx="2"><title>Drag onto another shape to connect this end there</title></rect>`;
+		}
 	}
 	return `<g data-link="${l.id}"><path d="${d}" class="hit"/>${h}</g>`;
 }
@@ -908,6 +915,15 @@ function copyForDrag() {
 	sel = new Set(copies.map(s => s.id));
 }
 
+// The top shape under a drawing point (by its box, with a few px to spare), or null.
+function shapeAt(w) {
+	for (let i = doc.shapes.length - 1; i >= 0; i--) {
+		const s = doc.shapes[i], L = LAY.get(s.id);
+		if (L && w.x >= s.x - 4 && w.x <= s.x + L.W + 4 && w.y >= s.y - 4 && w.y <= s.y + L.H + 4) return s.id;
+	}
+	return null;
+}
+
 const snapV = v => snapOn ? Math.round(v / GRID) * GRID : Math.round(v);
 
 // The board is redrawn on every press, so the browser never sees a whole click on one element
@@ -933,6 +949,12 @@ canvas.addEventListener('pointerdown', e => {
 	} else if (t.closest('[data-handle]')) {
 		const id = t.closest('[data-handle]').dataset.handle, L = LAY.get(id);
 		drag = {kind: 'resize', id, before: snap(), sx: w.x, sy: w.y, w0: L.W, h0: L.H, minH0: byId(id).minH || 0};
+	} else if (t.closest('[data-end]')) {
+		const el = t.closest('[data-end]'), l = byId(el.dataset.end), g = l && GEOM.get(l.id);
+		if (g) {
+			const which = el.dataset.which, fixed = which === 'from' ? g.pts[g.pts.length - 1] : g.pts[0];
+			drag = {kind: 'reend', id: l.id, which, fx: fixed[0], fy: fixed[1], sx: w.x, sy: w.y, moved: false};
+		}
 	} else if (t.closest('[data-yn]')) {
 		const g = t.closest('[data-yn]'), id = g.dataset.yn;
 		if (!sel.has(id)) { sel = new Set([id]); renderPanel(); }
@@ -988,6 +1010,16 @@ canvas.addEventListener('pointermove', e => {
 			const o = drag.start[0], mx = o.s.x - o.x, my = o.s.y - o.y;
 			for (const k of drag.links) k.l.pts = k.pts.map(p => [p[0] + mx, p[1] + my]);
 		}
+	} else if (drag.kind === 'reend') {
+		if (!drag.moved && Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z < 3) return;
+		drag.moved = true;
+		const l = byId(drag.id), to = shapeAt(w);
+		const other = l && (drag.which === 'from' ? l.to : l.from);
+		temp = `<line x1="${r1(drag.fx)}" y1="${r1(drag.fy)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
+		if (to && to !== other) {
+			const s = byId(to), L = LAY.get(to);
+			temp += `<rect x="${s.x - 6}" y="${s.y - 6}" width="${r1(L.W + 12)}" height="${r1(L.H + 12)}" rx="7" fill="none" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
+		}
 	} else if (drag.kind === 'yn') {
 		drag.x = w.x; drag.y = w.y;
 		if (Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z > 3) drag.moved = true;
@@ -1033,6 +1065,16 @@ canvas.addEventListener('pointerup', e => {
 	if (d.kind === 'move' && d.moved) { pushUndo(d.before); renderPanel(); }
 	if (d.kind === 'move' && !d.moved && d.toggleOff) { sel.delete(d.toggleOff); renderPanel(); }
 	if (d.kind === 'bend' && d.moved) { pushUndo(d.before); renderPanel(); }
+	if (d.kind === 'reend' && d.moved) {
+		// Dropped on a shape: that end of the line now attaches there. Anywhere else: nothing changes.
+		const l = byId(d.id), to = shapeAt(toWorld(e));
+		if (l && to && to !== l[d.which]) {
+			const nf = d.which === 'from' ? to : l.from, nt = d.which === 'to' ? to : l.to;
+			if (nf === nt) toast('A line can\'t start and end on the same shape.');
+			else if (doc.links.some(o => o !== l && o.from === nf && o.to === nt)) toast('Those two are already connected.');
+			else { change(() => { l[d.which] = to; }); renderPanel(); }
+		}
+	}
 	if (d.kind === 'yn' && d.moved) {
 		// Drop the letter on the nearest corner; if the other letter is there, it takes this one's old corner.
 		const s = byId(d.id), L = LAY.get(d.id);
@@ -1183,7 +1225,7 @@ function renderPanel() {
 	h += `<div class="sec"><h2>How to</h2><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
-		<li>Drag a blue <b>●</b> onto another shape to connect them. Lines go around shapes; select one and drag its small rings to bend it.</li>
+		<li>Drag a blue <b>●</b> onto another shape to connect them. Lines go around shapes; select one and drag its small rings to bend it, or drag an end square onto another shape to reconnect it.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>

@@ -58,6 +58,11 @@ when testing it there.
     it. "Automatic route" in the panel removes them all. On a right-angle line
     the first drag keeps the automatic route's corners as bend points.
   - When you move both shapes of a line together, its bend points move along.
+  - Reconnect: a selected line has a small square at each end. Drag one onto
+    another shape (it gets a green outline) and that end attaches there,
+    keeping the label, style and bend points. Dropped on empty space, nothing
+    changes. A line onto its own other end's shape, or one that duplicates an
+    existing connection, is refused with a message.
   - Each end can have nothing, an arrow, or an open arrow.
   - A connection can have a label, a colour, a thickness, and a dashed line.
   - "Reverse direction" swaps the two ends.
@@ -195,8 +200,9 @@ when testing it there.
 - **Pointer gestures** (in `pointerdown`, `pointermove` and `pointerup`): `pan`,
   `move` (with `copy` when Ctrl was held: `copyForDrag()` makes the copies on
   the first move), `resize`, `link` (dragging from a port), `box`
-  (rubber-band selection), `bend` (moving or adding a bend point) and `yn`
-  (moving a diamond's letter).
+  (rubber-band selection), `bend` (moving or adding a bend point), `reend`
+  (dragging a line's end to another shape; the target is found by position
+  with `shapeAt()`) and `yn` (moving a diamond's letter).
 
 ## State at handoff
 
@@ -206,6 +212,7 @@ when testing it there.
   - connecting shapes by dragging a port; dropping on empty space adds nothing
   - lines going around a shape placed between two others
   - adding, moving and removing bend points
+  - dragging a line's end to another shape, the refusals, and undo
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload
@@ -215,7 +222,7 @@ when testing it there.
 - No console errors.
 - Not tested by hand: the Save and Open file dialogs. They use the same code as
   another editor where they work.
-- The folder is not a git repository yet.
+- The folder is a git repository (branch `main`, no remote).
 
 ## Known limits
 
