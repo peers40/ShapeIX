@@ -57,12 +57,14 @@ when testing it there.
     bottom or left) the line uses at each end; "Best side" lets the router
     choose. They apply to every route style, with or without bend points.
     Reverse direction swaps them along with the ends.
-  - The blue dots set them too. A new line leaves by the side of the dot it
-    was dragged from. Dropped on a dot of the other shape, it arrives by that
-    side; dropped on the shape's body, it uses Best side. While dragging, the
-    target shape gets a green outline and a dot under the pointer a green ring.
-    Dragging a line's end square onto a dot does the same, also on the shape it
-    is already attached to (to change only the side).
+  - Dragging sets them too. A new line leaves by the side of the dot it was
+    dragged from. When a new line or a line's end square is dropped on a shape,
+    it uses the side nearest the pointer (its dot, or the part of the body
+    toward that side); dropped in the middle of the shape, it uses Best side.
+    While dragging, the target shape gets a green outline with its four dots,
+    the chosen dot gets a green ring and the dashed line ends there; in the
+    middle, "best side" shows above the shape. Dropping an end square on the
+    shape it is already attached to changes only the side.
   - Bend points: select a line and drag one of its small rings to bend it
     there. A filled dot is a bend point: drag it, or double-click it to remove
     it. "Automatic route" in the panel removes them all. On a right-angle line
@@ -220,7 +222,9 @@ when testing it there.
   (dragging a line's end to another shape) and `yn` (moving a diamond's
   letter). `link` and `reend` find what they are over with `dropTarget()`: a
   blue dot (`data-port` plus `data-side`) first, else the shape whose box holds
-  the point (`shapeAt()`); `targetMark()` draws the green outline and ring.
+  the point (`shapeAt()`) with the side nearest the point (none in the middle
+  40%). `portPt()` gives a side's dot position; `targetMark()` draws the green
+  outline, the dots and the ring.
 
 ## State at handoff
 
@@ -235,6 +239,8 @@ when testing it there.
     points (ends land on the chosen sides, right angles stay square)
   - drawing a line from one dot to another dot with the real mouse, and to a
     shape body; moving a line's end to another dot on the same shape
+  - dropping a line's end on the bottom, top or right part of a shape's body
+    (real mouse and scripted) sets that side; the middle resets to Best side
   - Ctrl+drag copying, and undoing it
   - dragging Y and N, and the swap
   - hiding, showing and moving the panel, kept after reload

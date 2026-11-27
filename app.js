@@ -586,9 +586,9 @@ function shapeSVG(s, L, isSel, forExport) {
 		h = `<rect x="${s.x - 5}" y="${s.y - 5}" width="${r1(L.W + 10)}" height="${r1(L.H + 10)}" rx="6" fill="none" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4 3"/>` + h;
 		h += `<rect data-handle="${s.id}" class="handle" x="${r1(s.x + L.W - 1)}" y="${r1(s.y + L.H - 1)}" width="9" height="9" rx="2"/>`;
 	}
-	for (const [side, dx, dy] of [['top', 0, -1], ['right', 1, 0], ['bottom', 0, 1], ['left', -1, 0]]) {
-		const p = rayHit(s, L, dx, dy);
-		h += `<circle class="port" data-port="${s.id}" data-side="${side}" cx="${r1(p[0] + dx * 9)}" cy="${r1(p[1] + dy * 9)}" r="5.5"/>`;
+	for (const side of PORT_SIDES) {
+		const p = portPt(s, L, side);
+		h += `<circle class="port" data-port="${s.id}" data-side="${side}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="5.5"/>`;
 	}
 	h += ynSVG(s, L, false);
 	return `<g data-shape="${s.id}" class="${isSel ? 'sel' : ''}">${h}</g>`;
@@ -961,17 +961,37 @@ function shapeAt(w) {
 }
 
 // What a line end is over: a shape's blue dot (which also names a side) or a shape's body.
+// Over the body, the side is the one the pointer is nearest to; only the middle of the shape
+// means "best side".
 function dropTarget(e, w) {
 	const el = document.elementFromPoint(e.clientX, e.clientY), port = el && el.closest && el.closest('[data-port]');
 	if (port) return {id: port.dataset.port, side: port.dataset.side, at: [+port.getAttribute('cx'), +port.getAttribute('cy')]};
 	const id = shapeAt(w);
-	return id ? {id, side: null} : null;
+	if (!id) return null;
+	const s = byId(id), L = LAY.get(id);
+	const u = (w.x - (s.x + L.W / 2)) / (L.W / 2), v = (w.y - (s.y + L.H / 2)) / (L.H / 2);
+	if (Math.max(Math.abs(u), Math.abs(v)) < 0.4) return {id, side: null};
+	const side = Math.abs(u) > Math.abs(v) ? (u > 0 ? 'right' : 'left') : (v > 0 ? 'bottom' : 'top');
+	return {id, side, at: portPt(s, L, side)};
+}
+
+const PORT_SIDES = ['top', 'right', 'bottom', 'left'];
+const PORT_DIR = {top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0]};
+// Where a side's blue dot sits: just outside the outline, in the middle of that side.
+function portPt(s, L, side) {
+	const [dx, dy] = PORT_DIR[side], p = rayHit(s, L, dx, dy);
+	return [p[0] + dx * 9, p[1] + dy * 9];
 }
 
 // Green outline for the shape a line end would attach to, plus a ring on the dot if it is over one.
 function targetMark(tg) {
 	const s = byId(tg.id), L = LAY.get(tg.id);
 	let h = `<rect x="${s.x - 6}" y="${s.y - 6}" width="${r1(L.W + 12)}" height="${r1(L.H + 12)}" rx="7" fill="none" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
+	for (const side of PORT_SIDES) {
+		const p = portPt(s, L, side);
+		h += `<circle cx="${r1(p[0])}" cy="${r1(p[1])}" r="4.5" fill="#fff" stroke="#16a34a" stroke-width="1.5" pointer-events="none"/>`;
+	}
+	if (!tg.at) h += `<text x="${r1(s.x + L.W / 2)}" y="${r1(s.y - 14)}" text-anchor="middle" font-size="11" fill="#16a34a" pointer-events="none">best side</text>`;
 	if (tg.at) h += `<circle cx="${r1(tg.at[0])}" cy="${r1(tg.at[1])}" r="8" fill="rgba(22,163,74,.25)" stroke="#16a34a" stroke-width="2" pointer-events="none"/>`;
 	return h;
 }
@@ -1066,9 +1086,9 @@ canvas.addEventListener('pointermove', e => {
 		if (!drag.moved && Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z < 3) return;
 		drag.moved = true;
 		const l = byId(drag.id), tg = dropTarget(e, w);
-		const other = l && (drag.which === 'from' ? l.to : l.from);
-		temp = `<line x1="${r1(drag.fx)}" y1="${r1(drag.fy)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
-		if (tg && tg.id !== other) temp += targetMark(tg);
+		const other = l && (drag.which === 'from' ? l.to : l.from), ok = tg && tg.id !== other, end = ok && tg.at ? tg.at : [w.x, w.y];
+		temp = `<line x1="${r1(drag.fx)}" y1="${r1(drag.fy)}" x2="${r1(end[0])}" y2="${r1(end[1])}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
+		if (ok) temp += targetMark(tg);
 	} else if (drag.kind === 'yn') {
 		drag.x = w.x; drag.y = w.y;
 		if (Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z > 3) drag.moved = true;
@@ -1091,9 +1111,9 @@ canvas.addEventListener('pointermove', e => {
 		if (Math.abs(w.y - drag.sy) > 4 || drag.tall) { drag.tall = true; s.minH = Math.max(0, Math.round(drag.h0 + w.y - drag.sy)); }
 	} else if (drag.kind === 'link') {
 		drag.x = w.x; drag.y = w.y;
-		temp = `<line x1="${r1(drag.x0)}" y1="${r1(drag.y0)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
-		const tg = dropTarget(e, w);
-		if (tg && tg.id !== drag.from) temp += targetMark(tg);
+		const tg = dropTarget(e, w), ok = tg && tg.id !== drag.from, end = ok && tg.at ? tg.at : [w.x, w.y];
+		temp = `<line x1="${r1(drag.x0)}" y1="${r1(drag.y0)}" x2="${r1(end[0])}" y2="${r1(end[1])}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
+		if (ok) temp += targetMark(tg);
 	} else if (drag.kind === 'box') {
 		drag.x1 = w.x; drag.y1 = w.y;
 		const x = Math.min(drag.x0, w.x), y = Math.min(drag.y0, w.y), bw = Math.abs(w.x - drag.x0), bh = Math.abs(w.y - drag.y0);
@@ -1117,12 +1137,13 @@ canvas.addEventListener('pointerup', e => {
 	if (d.kind === 'move' && !d.moved && d.toggleOff) { sel.delete(d.toggleOff); renderPanel(); }
 	if (d.kind === 'bend' && d.moved) { pushUndo(d.before); renderPanel(); }
 	if (d.kind === 'reend' && d.moved) {
-		// Dropped on a shape: that end of the line now attaches there. On one of its blue dots, it
-		// also uses that side; on the body, the best side. Anywhere else: nothing changes.
+		// Dropped on a shape: that end of the line now attaches there, by the side nearest the pointer
+		// (best side in the middle of the shape). Anywhere else: nothing changes.
 		const l = byId(d.id), tg = dropTarget(e, toWorld(e)), sideKey = d.which === 'from' ? 'fromSide' : 'toSide';
 		const to = tg && tg.id;
 		if (l && to === l[d.which]) {
-			if (tg.side && tg.side !== l[sideKey]) { change(() => { l[sideKey] = tg.side; }); renderPanel(); }
+			const side = tg.side || 'auto';
+			if (side !== l[sideKey]) { change(() => { l[sideKey] = side; }); renderPanel(); }
 		} else if (l && to) {
 			const nf = d.which === 'from' ? to : l.from, nt = d.which === 'to' ? to : l.to;
 			if (nf === nt) toast('A line can\'t start and end on the same shape.');
