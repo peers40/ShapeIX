@@ -827,16 +827,63 @@ async function saveFile(asNew) {
 			await w.write(text); await w.close();
 			savedSnap = snap(); render();
 			toast('Saved ' + fileHandle.name, 'ok');
+			return true;
 		} catch (e) {
 			if (e.name !== 'AbortError') toast('Could not save: ' + e.message, 'err');
+			return false;
 		}
-		return;
 	}
 	download(fileName('.json'), new Blob([text], {type: 'application/json'}));
 	savedSnap = snap(); render();
+	return true;
+}
+
+// ---------- dialog ----------
+// A message box in the app's own style, in the middle of the window. Resolves with the value of
+// the button chosen, or null for Esc / a click outside the box. Enter picks the first button.
+let dialogOpen = false;
+function ask(title, text, buttons) {
+	return new Promise(done => {
+		const cover = document.createElement('div');
+		cover.className = 'dlgCover';
+		cover.innerHTML = `<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+			<h2 id="dlgTitle">${esc(title)}</h2><p>${esc(text)}</p>
+			<div class="dlgBtns">${buttons.map((b, i) => `<button data-i="${i}" class="${b.kind || ''}">${esc(b.label)}</button>`).join('')}</div></div>`;
+		const close = v => { dialogOpen = false; cover.remove(); document.removeEventListener('keydown', key, true); done(v); };
+		const key = e => {
+			e.stopPropagation();
+			if (e.key === 'Escape') { e.preventDefault(); close(null); }
+			else if (e.key === 'Enter' && !e.target.closest('.dlgBtns button')) { e.preventDefault(); close(buttons[0].value); }
+			else if (e.key === 'Tab') {   // keep the focus inside the box
+				const bs = [...cover.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+				e.preventDefault(); bs[(i + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+			}
+		};
+		cover.addEventListener('pointerdown', e => { if (e.target === cover) close(null); });
+		cover.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) close(buttons[+b.dataset.i].value); });
+		document.addEventListener('keydown', key, true);
+		document.body.appendChild(cover);
+		dialogOpen = true;
+		cover.querySelector('button').focus();
+	});
+}
+
+// Before replacing the diagram: if it has changes not saved to a file, ask what to do.
+// Resolves true when it is fine to go on.
+async function okToReplace(title) {
+	commitPanel();
+	if (!doc.shapes.length || savedSnap === snap()) return true;
+	const name = doc.title || 'This diagram';
+	const v = await ask(title, `"${name}" has changes that are not saved to a file.`, [
+		{label: 'Save first', value: 'save', kind: 'primary'},
+		{label: "Don't save", value: 'drop', kind: 'danger'},
+		{label: 'Cancel', value: null}]);
+	if (v === 'save') return saveFile(false);
+	return v === 'drop';
 }
 
 async function openFile() {
+	if (!await okToReplace('Open another diagram?')) return;
 	if (window.showOpenFilePicker) {
 		try {
 			const [h] = await showOpenFilePicker({types: [{description: 'ShapeIX diagram', accept: {'application/json': ['.json']}}]});
@@ -1273,6 +1320,7 @@ canvas.addEventListener('wheel', e => {
 // ---------- keyboard ----------
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
 document.addEventListener('keydown', e => {
+	if (dialogOpen) return;
 	const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
 	if (mod && k === 's') { e.preventDefault(); finishEdit(); saveFile(e.shiftKey); return; }
 	if (mod && k === 'o') { e.preventDefault(); finishEdit(); openFile(); return; }
@@ -1455,8 +1503,9 @@ $('#title').addEventListener('focus', () => { panelBefore = snap(); });
 $('#title').addEventListener('input', e => { doc.title = e.target.value; render(); });
 $('#title').addEventListener('change', () => commitPanel());
 $('#title').addEventListener('blur', () => commitPanel());
-$('#newBtn').onclick = () => {
-	if (doc.shapes.length && !confirm('Start an empty diagram? The current one stays in Undo only until you reload, so save it first if you want to keep it.')) return;
+$('#newBtn').onclick = async () => {
+	finishEdit();
+	if (!await okToReplace('Start a new diagram?')) return;
 	const before = snap();
 	doc = {version: 1, title: 'Untitled diagram', shapes: [], links: []};
 	fileHandle = null; savedSnap = null; sel = new Set();

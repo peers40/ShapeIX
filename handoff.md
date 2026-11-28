@@ -235,6 +235,11 @@ when testing it there.
   40%). `portPt()` gives a side's dot position; `targetMark()` draws the green
   outline, the dots and the ring.
 
+- **New** and **Open** ask in an in-app dialog (`ask()`, styled `.dlg`) when the
+  diagram has changes not saved to a file: Save first, Don't save, or Cancel
+  (Esc or a click outside). `okToReplace()` does the check; `saveFile()` returns
+  whether it saved. The app uses no browser alert/confirm boxes.
+
 ## State at handoff
 
 - Everything above works and was checked in a browser:
