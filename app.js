@@ -1,5 +1,5 @@
 'use strict';
-// DrawTool: shapes with a header and text items, joined by arrows.
+// ShapeIX: shapes with a header and text items, joined by arrows.
 // Everything is drawn into one SVG; render() rebuilds it from `doc`.
 
 const $ = s => document.querySelector(s);
@@ -774,7 +774,7 @@ function redo() {
 
 // Checks a loaded file and fills in anything missing.
 function clean(d) {
-	if (!d || !Array.isArray(d.shapes)) throw new Error('This is not a DrawTool diagram (no "shapes" list).');
+	if (!d || !Array.isArray(d.shapes)) throw new Error('This is not a ShapeIX diagram (no "shapes" list).');
 	const shapes = d.shapes.map(s => Object.assign(newShape(TYPES[s.type] ? s.type : 'rect', 0, 0), s, {
 		type: TYPES[s.type] ? s.type : 'rect',
 		items: Array.isArray(s.items) ? s.items.map(String) : [],
@@ -803,7 +803,7 @@ function loadDoc(d, handle = null) {
 }
 
 function fileText() {
-	return JSON.stringify({version: 1, app: 'DrawTool', title: doc.title, shapes: doc.shapes, links: doc.links}, null, '\t') + '\n';
+	return JSON.stringify({version: 1, app: 'ShapeIX', title: doc.title, shapes: doc.shapes, links: doc.links}, null, '\t') + '\n';
 }
 
 function fileName(ext) { return (doc.title || 'diagram').replace(/[\\/:*?"<>|]+/g, '-').trim() + ext; }
@@ -821,7 +821,7 @@ async function saveFile(asNew) {
 		try {
 			if (!fileHandle || asNew) {
 				fileHandle = await showSaveFilePicker({suggestedName: fileName('.json'),
-					types: [{description: 'DrawTool diagram', accept: {'application/json': ['.json']}}]});
+					types: [{description: 'ShapeIX diagram', accept: {'application/json': ['.json']}}]});
 			}
 			const w = await fileHandle.createWritable();
 			await w.write(text); await w.close();
@@ -839,7 +839,7 @@ async function saveFile(asNew) {
 async function openFile() {
 	if (window.showOpenFilePicker) {
 		try {
-			const [h] = await showOpenFilePicker({types: [{description: 'DrawTool diagram', accept: {'application/json': ['.json']}}]});
+			const [h] = await showOpenFilePicker({types: [{description: 'ShapeIX diagram', accept: {'application/json': ['.json']}}]});
 			const f = await h.getFile();
 			loadDoc(JSON.parse(await f.text()), h);
 			toast('Opened ' + f.name, 'ok');

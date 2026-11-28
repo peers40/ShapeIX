@@ -1,4 +1,4 @@
-# DrawTool: handoff
+# ShapeIX: handoff
 
 A small diagram editor that runs in the browser. You draw shapes, give each a
 **header** and a list of **items** (plain text lines), and connect them with
@@ -97,7 +97,9 @@ when testing it there.
   **Panel** button at the right of the header bar (or Ctrl+\) shows it again.
   The choice is kept in `localStorage` (`drawtool.ui`).
 - **Files:**
-  - Your work is kept in `localStorage` (`drawtool.doc`) between visits.
+  - Your work is kept in `localStorage` (`drawtool.doc`) between visits. The
+    keys keep the old DrawTool name so work saved before the rename to ShapeIX
+    still loads.
   - Save and Save as write a `.json` diagram; Open reads one, or drop a file on
     the page.
   - SVG and PNG (2×) download a picture of the drawing on white.
@@ -128,7 +130,7 @@ when testing it there.
 
 ```json
 {
-	"version": 1, "app": "DrawTool", "title": "Example diagram",
+	"version": 1, "app": "ShapeIX", "title": "Example diagram",
 	"shapes": [
 		{"id": "sa", "type": "round", "x": 0, "y": 0, "w": 180, "minH": 0,
 		 "header": "Customer", "items": ["Name", "Email"],
