@@ -95,11 +95,9 @@ when testing it there.
   button), the wheel to zoom, and Fit.
 - **Side panel:** "Hide ✕" and "Move left / Move right" sit at its top; the
   **Panel** button at the right of the header bar (or Ctrl+\) shows it again.
-  The choice is kept in `localStorage` (`drawtool.ui`).
+  The choice is kept in `localStorage` (`shapeix.ui`).
 - **Files:**
-  - Your work is kept in `localStorage` (`drawtool.doc`) between visits. The
-    keys keep the old DrawTool name so work saved before the rename to ShapeIX
-    still loads.
+  - Your work is kept in `localStorage` (`shapeix.doc`) between visits.
   - Save and Save as write a `.json` diagram; Open reads one, or drop a file on
     the page.
   - SVG and PNG (2×) download a picture of the drawing on white.

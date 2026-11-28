@@ -12,7 +12,7 @@ const GAP = 7;                      // space around the header divider
 const HEX = 22, SKEW = 18, CYL = 10, FOLD = 16;
 const GRID = 10, ARROW = 10;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-const STORE = 'drawtool.doc';
+const STORE = 'shapeix.doc';
 
 const TYPES = {
 	rect: {label: 'Rectangle', icon: '<rect x="2" y="2" width="22" height="14"/>'},
@@ -48,7 +48,7 @@ let clipboard = null;
 let LAY = new Map();            // id -> layout of the last render
 let GEOM = new Map();           // link id -> geometry of the last render
 let editing = null;             // inline text editor: {kind, id, el, before}
-const UI_STORE = 'drawtool.ui';
+const UI_STORE = 'shapeix.ui';
 const ui = Object.assign({panel: true, side: 'right'}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
 const CORNERS = ['top', 'right', 'bottom', 'left'];
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // right, down, left, up
