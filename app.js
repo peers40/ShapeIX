@@ -934,7 +934,8 @@ function render() {
 	$('#zoomPct').textContent = Math.round(view.z * 100) + '%';
 	board.classList.toggle('nogrid', !ui.grid);
 	const dirty = savedSnap !== snap();
-	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : '';
+	$('#saveState').textContent = fileHandle ? (dirty ? 'Not saved' : 'Saved') : '';
+	$('#saveState').title = fileHandle ? fileHandle.name : '';
 	$('#saveState').classList.toggle('dirty', dirty && !!fileHandle);
 	placeEditor();
 	renderCrumbs();
@@ -1825,6 +1826,7 @@ document.addEventListener('keydown', e => {
 	if (trail.length && ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) || (e.key === 'Backspace' && !sel.size))) { e.preventDefault(); goUp(); return; }
 	if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
 	if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+	if (mod && e.shiftKey && k === 'l') { e.preventDefault(); tidyUp('TB'); return; }
 	if (mod && k === 'a') { e.preventDefault(); sel = new Set(doc.shapes.map(s => s.id)); render(); renderPanel(); return; }
 	if (mod && k === 'c') { copySelected(); return; }
 	if (mod && k === 'x') { if (copySelected()) deleteSelected(); return; }
@@ -1983,6 +1985,7 @@ function renderPanel() {
 		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Drop it on empty space to pick a new shape there, already connected. Lines go around shapes; select one and drag its small rings to bend it, drag an end square onto another shape to reconnect it, or drag its label along it.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>→</kbd> (or another arrow) adds a connected shape on that side of the selected one.</li>
 		<li>A shape can hold a sub-diagram: right-click it and pick <b>Create sub-diagram</b>, or select several shapes and pick <b>Move into a sub-diagram</b>. Click the ⊞ on a shape to open it; <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back. Inside, each line into or out of that shape shows as a dashed entry or exit point to connect to; double-click one to see its line.</li>
+		<li><b>Tidy up</b> (Edit menu, right-click, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) arranges the shapes along their lines, top to bottom or left to right; with several shapes selected, only those.</li>
 		<li>View has the diagram themes (they recolour the whole file) and the app's light or dark look.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it. Red guides show when it lines up with another shape; hold <kbd>Alt</kbd> to move freely.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
@@ -2117,7 +2120,7 @@ function openShapeMenu(id, x, y) {
 	h += '<div class="mSep"></div>';
 	if (list.length === 1 && list[0].sub) h += `<button class="mItem" data-m="subopen">⊞ Open sub-diagram</button><button class="mItem" data-m="subdel">Remove sub-diagram…</button>`;
 	else if (list.length === 1) h += `<button class="mItem" data-m="subnew">⊞ Create sub-diagram</button>`;
-	if (list.length > 1) h += `<button class="mItem" data-m="subwrap">⊞ Move into a sub-diagram</button>`;
+	if (list.length > 1) h += `<button class="mItem" data-m="subwrap">⊞ Move into a sub-diagram</button><div class="mSep"></div>` + tidyItems();
 	h += `<div class="mSep"></div>
 		<button class="mItem" data-m="dup">Duplicate<span class="mKey">Ctrl+D</span></button>
 		<button class="mItem" data-m="front">To front</button><button class="mItem" data-m="back">To back</button>
@@ -2204,6 +2207,7 @@ function menuClick(e) {
 		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo,
 		cut: () => { if (copySelected()) deleteSelected(); }, copy: copySelected, paste, selall: () => { sel = new Set(doc.shapes.map(s => s.id)); renderPanel(); render(); },
 		panel: () => { ui.panel = !ui.panel; applyUI(); }, side: () => { ui.side = ui.side === 'left' ? 'right' : 'left'; applyUI(); },
+		tidyTB: () => tidyUp('TB'), tidyLR: () => tidyUp('LR'),
 		zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2), fit}[m];
 	if (cmd) { closeMenu(); cmd(); return; }
 	if (m === 'qadd') { const q = quick; closeMenu(); if (q) placeConnected(q.from, q.side, v, q.at); return; }
@@ -2254,12 +2258,217 @@ function openCanvasMenu(x, y) {
 	finishEdit(); commitPanel();
 	const h = `<div class="mHead">${esc(doc.title || 'Diagram')}</div>` + MENUS.file() + '<div class="mSep"></div>'
 		+ mTick('snap', 'Snap to grid', snapOn) + mTick('grid', 'Show grid', ui.grid) + mTick('full', 'Full screen', fullMode, 'F11')
-		+ '<div class="mSep"></div>' + mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
+		+ '<div class="mSep"></div>' + tidyItems() + '<div class="mSep"></div>' + mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
 	showMenu(h, x, y);
 }
 
+// ---------- tidy up (automatic layout) ----------
+// Arranges the diagram on screen (or the selected shapes, when two or more are selected) in
+// layers along the lines: top to bottom ('TB') or left to right ('LR'). Each group of connected
+// shapes is laid out on its own, side by side in their current order; shapes with no lines keep
+// their arrangement and go beside them. Lines lose their bend points and leave and arrive on the
+// sides facing the flow. One undo step.
+const TIDY = {layer: {TB: 70, LR: 100}, node: 40, dummy: 14, block: 100};
+
+function tidyUp(dir) {
+	finishEdit(); commitPanel(); render();
+	const TB = dir !== 'LR';
+	const pick = selShapes().length > 1 ? selShapes() : doc.shapes.slice();
+	const ids = new Set(pick.map(s => s.id));
+	const links = doc.links.filter(l => ids.has(l.from) && ids.has(l.to) && l.from !== l.to);
+	if (!links.length) { toast(pick.length > 1 ? 'Tidy up arranges shapes along their lines; these have none.' : 'Add some shapes and lines first.'); return; }
+	const box = s => LAY.get(s.id) || layout(s);
+	const g = {dir: TB ? 'TB' : 'LR',
+		M: s => TB ? box(s).H : box(s).W, C: s => TB ? box(s).W : box(s).H,                          // size along / across the flow
+		m: s => TB ? s.y + box(s).H / 2 : s.x + box(s).W / 2, c: s => TB ? s.x + box(s).W / 2 : s.y + box(s).H / 2,   // current centre
+	};
+	const x0 = Math.min(...pick.map(s => s.x)), y0 = Math.min(...pick.map(s => s.y));
+	// Groups of connected shapes (union-find).
+	const up = new Map(pick.map(s => [s.id, s.id]));
+	const root = a => { while (up.get(a) !== a) { up.set(a, up.get(up.get(a))); a = up.get(a); } return a; };
+	for (const l of links) up.set(root(l.from), root(l.to));
+	const linked = new Set(links.flatMap(l => [l.from, l.to])), groups = new Map();
+	for (const s of pick) if (linked.has(s.id)) { const r = root(s.id); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); }
+	const loose = pick.filter(s => !linked.has(s.id));
+	const comps = [...groups.values()].map(nodes => {
+		const set = new Set(nodes.map(s => s.id));
+		return {nodes, at: Math.min(...nodes.map(g.c)), r: layered(nodes, links.filter(l => set.has(l.from)), g)};
+	}).sort((a, b) => a.at - b.at);
+	const S = v => Math.round(v / GRID) * GRID;
+	// Which corner of its diamond each line leaves from now, to tell Y and N branches apart
+	// when their labels don't say.
+	const wasAt = new Map();
+	for (const l of links) {
+		const d = byId(l.from), gm = d && d.type === 'diamond' && linkGeom(l);
+		if (gm) { const L = box(d); wasAt.set(l.id, CORNERS.reduce((b, c) => { const p = sidePt(d, L, sideOf(c)); const e = Math.hypot(p[0] - gm.pts[0][0], p[1] - gm.pts[0][1]); return e < b.e ? {c, e} : b; }, {c: null, e: Infinity}).c); }
+	}
+	change(() => {
+		let across = 0;
+		for (const k of comps) {
+			for (const s of k.nodes) {
+				const p = k.r.pos.get(s.id);
+				if (TB) { s.x = S(x0 + across + p.c); s.y = S(y0 + p.m); } else { s.x = S(x0 + p.m); s.y = S(y0 + across + p.c); }
+			}
+			for (const l of links) if (k.r.flow.has(l.id)) {
+				l.pts = [];
+				const back = k.r.flow.get(l.id) === 'back';
+				l.fromSide = back ? 'auto' : TB ? 'bottom' : 'right';
+				l.toSide = back ? 'auto' : TB ? 'top' : 'left';
+			}
+			across += k.r.cSize + TIDY.block;
+		}
+		const flow = new Map(comps.flatMap(k => [...k.r.flow]));
+		for (const d of pick) if (d.type === 'diamond') branchSides(d, links.filter(l => l.from === d.id && flow.get(l.id) === 'fwd'), TB, wasAt);
+		if (loose.length) {
+			// Shapes with no lines: as they were, as one block beside the rest.
+			const lx = Math.min(...loose.map(s => s.x)), ly = Math.min(...loose.map(s => s.y));
+			for (const s of loose) {
+				if (TB) { s.x = S(x0 + across + s.x - lx); s.y = S(y0 + s.y - ly); } else { s.x = S(x0 + s.x - lx); s.y = S(y0 + across + s.y - ly); }
+			}
+		}
+	});
+	if (pick.length === doc.shapes.length) fit();
+	renderPanel();
+}
+
+// After a tidy-up: a decision's branches leave from different corners of the diamond (two:
+// straight on for the one most in line, sideways toward the other; three: side, straight on,
+// side), and its Y and N move to the corners of their branches. The Y branch is the one labelled
+// yes (y, ja, true, ok...), the N branch the one labelled no; without such labels, the branch
+// that left from the Y (or N) corner before.
+const YES = /^\s*(y|yes|ja|j|true|ok|oui|si|sí|da)\b/i, NO = /^\s*(n|no|nee|nein|false|non|nope)\b/i;
+function branchSides(d, outs, TB, wasAt) {
+	if (outs.length < 2 || outs.length > 3) return;
+	const L = layout(d), dc = TB ? d.x + L.W / 2 : d.y + L.H / 2;
+	const on = TB ? 'bottom' : 'right', lo = TB ? 'left' : 'top', hi = TB ? 'right' : 'bottom';
+	const off = l => { const t = byId(l.to), M = layout(t); return (TB ? t.x + M.W / 2 : t.y + M.H / 2) - dc; };
+	const list = outs.slice().sort((a, b) => off(a) - off(b));
+	let sides;
+	if (list.length === 3) sides = [lo, on, hi];
+	else {
+		const [a, b] = list.map(off), wide = (TB ? L.W : L.H) / 4;
+		if (a < -wide && b > wide) sides = [lo, hi];
+		else if (Math.abs(a) <= Math.abs(b)) sides = [on, b < 0 ? lo : hi];
+		else sides = [a < 0 ? lo : hi, on];
+	}
+	list.forEach((l, i) => { l.fromSide = sides[i]; });
+	// Y and N to their branches.
+	const pickBy = (re, letter) => list.find(l => re.test(l.label || '')) || list.find(l => wasAt.get(l.id) === d.yn[letter]);
+	let y = pickBy(YES, 'Y'), n = pickBy(NO, 'N');
+	if (y && n === y) n = null;
+	if (!y) y = list.find(l => l !== n);
+	if (!n) n = list.find(l => l !== y);
+	if (y && n && y !== n) d.yn = {Y: y.fromSide, N: n.fromSide};
+}
+
+// A layered ("Sugiyama") layout of one connected group. Returns, per shape id, the top-left
+// {m, c} along and across the flow, the group's size across (cSize), and per line id whether it
+// runs with the flow ('fwd') or against it ('back', a line that closes a loop).
+function layered(nodes, links, g) {
+	const ids = nodes.map(s => s.id), shape = new Map(nodes.map(s => [s.id, s]));
+	const out = new Map(ids.map(k => [k, []])), indeg = new Map(ids.map(k => [k, 0]));
+	for (const l of links) { out.get(l.from).push(l); indeg.set(l.to, indeg.get(l.to) + 1); }
+	// 1. Loops: walk depth-first from the starts (entry points, then shapes with nothing coming
+	// in, then the rest from the top); a line back to a shape still on the walk closes a loop
+	// and is turned round for the layout.
+	const first = s => (isGate(s) && s.dir === 'in' ? 0 : indeg.get(s.id) ? 2 : 1);
+	const order = nodes.slice().sort((a, b) => first(a) - first(b) || g.m(a) - g.m(b) || g.c(a) - g.c(b));
+	const state = new Map(), back = new Set();
+	const visit = v => {
+		state.set(v, 1);
+		for (const l of out.get(v).slice().sort((a, b) => g.c(shape.get(a.to)) - g.c(shape.get(b.to)))) {
+			if (state.get(l.to) === 1) back.add(l.id); else if (!state.has(l.to)) visit(l.to);
+		}
+		state.set(v, 2);
+	};
+	for (const s of order) if (!state.has(s.id)) visit(s.id);
+	const edges = links.map(l => back.has(l.id) ? {a: l.to, b: l.from, l} : {a: l.from, b: l.to, l});
+	// 2. Layers: each shape one past the furthest shape leading to it; starts then move down
+	// next to what they lead to.
+	const preds = new Map(ids.map(k => [k, []])), succs = new Map(ids.map(k => [k, []]));
+	for (const e of edges) { succs.get(e.a).push(e.b); preds.get(e.b).push(e.a); }
+	const layer = new Map(), left = new Map(ids.map(k => [k, preds.get(k).length])), topo = [];
+	const queue = order.map(s => s.id).filter(k => !left.get(k));
+	while (queue.length) {
+		const v = queue.shift();
+		topo.push(v);
+		layer.set(v, Math.max(0, ...preds.get(v).map(p => layer.get(p) + 1)));
+		for (const w of succs.get(v)) { left.set(w, left.get(w) - 1); if (!left.get(w)) queue.push(w); }
+	}
+	for (const v of topo.slice().reverse()) if (!preds.get(v).length && succs.get(v).length) layer.set(v, Math.min(...succs.get(v).map(w => layer.get(w))) - 1);
+	const low = Math.min(...layer.values());
+	for (const k of ids) layer.set(k, layer.get(k) - low);
+	const top = Math.max(...layer.values());
+	// 3. Long lines get a small stand-in in every layer they cross, so they keep a lane.
+	const L = Array.from({length: top + 1}, () => []), info = new Map(), nbUp = new Map(), nbDown = new Map();
+	const add = (k, lay, guess, real) => { info.set(k, {lay, guess, real}); L[lay].push(k); nbUp.set(k, []); nbDown.set(k, []); };
+	for (const s of nodes) add(s.id, layer.get(s.id), g.c(s), s);
+	let n = 0;
+	for (const e of edges) {
+		const la = layer.get(e.a), lb = layer.get(e.b), ca = g.c(shape.get(e.a)), cb = g.c(shape.get(e.b));
+		let prev = e.a;
+		for (let i = la + 1; i < lb; i++) {
+			const k = '~' + n++;
+			add(k, i, ca + (cb - ca) * (i - la) / (lb - la), null);
+			nbDown.get(prev).push(k); nbUp.get(k).push(prev); prev = k;
+		}
+		nbDown.get(prev).push(e.b); nbUp.get(e.b).push(prev);
+	}
+	// 4. Order within each layer: start from where things are now, then sweep down and up
+	// moving each to the average place of its neighbours; keep the order with fewest crossings.
+	for (const row of L) row.sort((a, b) => info.get(a).guess - info.get(b).guess);
+	const crossings = rows => {
+		let c = 0;
+		for (let i = 0; i + 1 < rows.length; i++) {
+			const at = new Map(rows[i + 1].map((k, j) => [k, j])), segs = [];
+			rows[i].forEach((k, j) => { for (const w of nbDown.get(k)) segs.push([j, at.get(w)]); });
+			for (let a = 0; a < segs.length; a++) for (let b = a + 1; b < segs.length; b++)
+				if ((segs[a][0] - segs[b][0]) * (segs[a][1] - segs[b][1]) < 0) c++;
+		}
+		return c;
+	};
+	let best = L.map(r => r.slice()), bestC = crossings(L);
+	for (let it = 0; it < 24 && bestC; it++) {
+		const down = it % 2 === 0;
+		for (let i = down ? 1 : top - 1; down ? i <= top : i >= 0; i += down ? 1 : -1) {
+			const ref = new Map(L[down ? i - 1 : i + 1].map((k, j) => [k, j])), nb = down ? nbUp : nbDown;
+			const bary = new Map(L[i].map((k, j) => { const ps = nb.get(k).map(w => ref.get(w)); return [k, ps.length ? ps.reduce((a, b) => a + b, 0) / ps.length : j]; }));
+			L[i].sort((a, b) => bary.get(a) - bary.get(b));
+		}
+		const c = crossings(L);
+		if (c < bestC) { bestC = c; best = L.map(r => r.slice()); }
+	}
+	// 5. Places. Along the flow: each layer as deep as its deepest shape, shapes centred in it.
+	// Across: each shape pulled toward its neighbours, keeping the order and the gaps; the average
+	// of a left-packed and a right-packed placement keeps both.
+	const size = k => info.get(k).real ? g.C(info.get(k).real) : TIDY.dummy;
+	const sep = (a, b) => (size(a) + size(b)) / 2 + (info.get(a).real && info.get(b).real ? TIDY.node : 12);
+	const X = new Map();
+	for (const row of best) { let x = 0; row.forEach((k, j) => { if (j) x += sep(row[j - 1], k); X.set(k, x); }); const mid = x / 2; for (const k of row) X.set(k, X.get(k) - mid); }
+	const settle = (row, want) => {
+		const f = want.slice(), b = want.slice();
+		for (let j = 1; j < row.length; j++) f[j] = Math.max(f[j], f[j - 1] + sep(row[j - 1], row[j]));
+		for (let j = row.length - 2; j >= 0; j--) b[j] = Math.min(b[j], b[j + 1] - sep(row[j], row[j + 1]));
+		row.forEach((k, j) => X.set(k, (f[j] + b[j]) / 2));
+	};
+	for (let it = 0; it < 12; it++) {
+		const down = it % 2 === 0;
+		for (let i = down ? 1 : top - 1; down ? i <= top : i >= 0; i += down ? 1 : -1) {
+			const row = best[i], nb = down ? nbUp : nbDown;
+			settle(row, row.map(k => { const ps = nb.get(k); return ps.length ? ps.reduce((a, w) => a + X.get(w), 0) / ps.length : X.get(k); }));
+		}
+	}
+	const thick = best.map(row => Math.max(0, ...row.filter(k => info.get(k).real).map(k => g.M(info.get(k).real))));
+	const start = [];
+	thick.forEach((t, i) => start.push(i ? start[i - 1] + thick[i - 1] + TIDY.layer[g.dir] : 0));
+	let cMin = Infinity, cMax = -Infinity;
+	for (const s of nodes) { cMin = Math.min(cMin, X.get(s.id) - g.C(s) / 2); cMax = Math.max(cMax, X.get(s.id) + g.C(s) / 2); }
+	const pos = new Map(nodes.map(s => { const i = layer.get(s.id); return [s.id, {m: start[i] + (thick[i] - g.M(s)) / 2, c: X.get(s.id) - g.C(s) / 2 - cMin}]; }));
+	return {pos, cSize: cMax - cMin, flow: new Map(links.map(l => [l.id, back.has(l.id) ? 'back' : 'fwd']))};
+}
+
 // ---------- sub-diagrams ----------
-const trailKey = () => trail.join('/') || 'top';
+const trailKey =() => trail.join('/') || 'top';
 function fitOrRestoreView() { const v = views.get(trailKey()); if (v) { view = Object.assign({}, v); render(); } else fit(); }
 
 // Show another level. t: the new trail (ids from the top level down).
@@ -2375,6 +2584,9 @@ $('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-
 // ---------- menu bar ----------
 const mItem = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
 const mTick = (m, label, on, key = '') => `<button class="mItem" data-m="${m}"><span class="mTick">${on ? '✓' : ''}</span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
+// Tidy up, for the whole diagram or (with two or more shapes selected) the selection.
+const tidyItems = () => { const part = selShapes().length > 1, off = !doc.links.length;
+	return `<div class="mLabel">Tidy up${part ? ' the selection' : ''}</div>` + mItem('tidyTB', '↓ Top to bottom', 'Ctrl+Shift+L', off) + mItem('tidyLR', '→ Left to right', '', off); };
 const mPick = (m, v, label, on) => `<button class="mItem" data-m="${m}" data-v="${v}"><span class="mTick">${on ? '✓' : ''}</span>${label}</button>`;
 const MENUS = {
 	file: () => mItem('new', 'New') + mItem('open', 'Open…', 'Ctrl+O') + mItem('save', 'Save', 'Ctrl+S') + mItem('saveas', 'Save as…', 'Ctrl+Shift+S')
@@ -2383,7 +2595,7 @@ const MENUS = {
 	edit: () => mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length) + '<div class="mSep"></div>'
 		+ mItem('cut', 'Cut', 'Ctrl+X', !sel.size) + mItem('copy', 'Copy', 'Ctrl+C', !sel.size) + mItem('paste', 'Paste', 'Ctrl+V', !clipboard)
 		+ mItem('dup', 'Duplicate', 'Ctrl+D', !sel.size) + mItem('del', 'Delete', 'Del', !sel.size) + '<div class="mSep"></div>'
-		+ mItem('selall', 'Select all shapes', 'Ctrl+A', !doc.shapes.length),
+		+ mItem('selall', 'Select all shapes', 'Ctrl+A', !doc.shapes.length) + '<div class="mSep"></div>' + tidyItems(),
 	view: () => mTick('snap', 'Snap to grid', snapOn) + mTick('grid', 'Show grid', ui.grid) + '<div class="mSep"></div>'
 		+ mTick('panel', 'Panel', ui.panel, 'Ctrl+\\') + mItem('side', ui.side === 'left' ? 'Panel on the right' : 'Panel on the left') + '<div class="mSep"></div>'
 		+ mItem('zin', 'Zoom in') + mItem('zout', 'Zoom out') + mItem('fit', 'Fit the drawing') + '<div class="mSep"></div>'

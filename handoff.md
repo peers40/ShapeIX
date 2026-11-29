@@ -102,6 +102,9 @@ when testing it there.
   - line up several shapes left, centre, right, top, middle or bottom, or
     space them evenly
   - undo and redo, 200 steps
+  - **Tidy up**: arrange the diagram (or the selected shapes) along its lines,
+    top to bottom or left to right (Edit menu, right-click, Ctrl+Shift+L for top
+    to bottom)
 - **View:** drag empty space to pan (or Space+drag, or the middle mouse
   button), the wheel to zoom, and Fit.
 - **Side panel:** "Hide ✕" and "Move left / Move right" sit at its top;
@@ -131,6 +134,7 @@ when testing it there.
 | Enter | Type on the selected shape or line |
 | Esc | Finish typing; leave full screen; otherwise deselect |
 | Ctrl+\ | Hide or show the side panel |
+| Ctrl+Shift+L | Tidy up, top to bottom |
 | Ctrl+arrow | Add a connected shape on that side of the selected shape |
 | Alt+Left / Alt+Up | Up one sub-diagram level (also Backspace with nothing selected) |
 | F11 | Full screen (only the drawing) |
@@ -323,7 +327,8 @@ when testing it there.
   opens that one. The top bar keeps only the name, the diagram title, the save
   state and the shape buttons. How to folds open and shut (a `<details>`); its
   state, the grid and snap are kept in `shapeix.ui`. The save state next to the
-  title only shows once the diagram is in a file (saved or not saved).
+  title only shows once the diagram is in a file: "Saved" or "Not saved" (the file
+  name shows on hover).
 - **Smart guides** (`smartGuides()`): while shapes are dragged, their left,
   centre or right (top, middle, bottom) snaps to another shape's within 6 screen
   px and a red guide line is drawn across the shapes involved; on that axis the
@@ -396,6 +401,30 @@ when testing it there.
     shape it was on. PPTX: gates are dashed custom shapes that jump back to the
     parent slide. The `gate` type is in `TYPES` with `hidden: true`; `PICK()` lists
     the types you can add.
+- **Tidy up** (`tidyUp(dir)`, `layered()`, `tidyItems()`): a layered (Sugiyama)
+  layout, `dir` 'TB' or 'LR'. It works on the diagram on screen, or on the selection
+  when two or more shapes are selected (the rest stays put). Each group of connected
+  shapes is laid out on its own and the groups go side by side in their current order;
+  shapes without lines keep their arrangement as one block beside them. Per group,
+  `layered()`: (1) a depth-first walk from entry points and shapes nothing leads to
+  turns round the lines that close a loop; (2) layers by longest path, starts moved
+  down next to what they lead to; (3) small stand-ins on long lines in every layer
+  they cross, so they keep a lane; (4) order within layers from the current
+  positions, then 24 barycentre sweeps keeping the order with fewest crossings;
+  (5) across the flow each shape is pulled toward its neighbours, keeping order and
+  gaps (the average of a left-packed and right-packed placement); along the flow
+  each layer is as deep as its deepest shape (`TIDY` holds the gaps). The result
+  starts at the old top-left and snaps to the grid; lines lose their bend points and
+  get flow sides (bottom to top, or right to left), lines that close a loop get best
+  side. Decisions (`branchSides()`): a diamond with two or three branches sends them
+  out of different corners (two: straight on for the one most in line, sideways
+  toward the other, or left and right when they sit on both sides; three: side,
+  straight on, side), and its Y and N move to the corners of their branches. The Y
+  branch is the one labelled yes (`YES`: y, yes, ja, true, ok...), the N branch the
+  one labelled no (`NO`: n, no, nee, nein, false...); unlabelled, the branch that
+  left from the Y (or N) corner before. One undo step; the whole diagram is then
+  fitted to the window. 80 shapes and
+  100 lines take about 0.4 s.
 - **Themes** (`THEMES`, `PAPERS`, `useTheme()`, `setTheme()`, `themeCards()`, `ink()`):
   `book.theme` picks the diagram theme; `ui.theme` (light or dark) picks the app look
   and the paper (`PAPERS`: board, export background, grid, label box, ink).
@@ -448,6 +477,11 @@ when testing it there.
     across levels, copy/paste giving own copies, delete asking first, Move into a
     sub-diagram, save and load round trip, version 1 files
   - a selected line's handles are on top where lines overlap
+  - Tidy up: a messy flow with two loops, decisions, a second group and a loose
+    note, top to bottom (shortcut) and left to right (Edit menu); Y and N moving
+    with their branches (yes/no, Ja/Nee, unlabelled), both directions, undo; selection only
+    (the rest unchanged); undo; a sub-diagram with entry and exit points; 80 random
+    shapes without overlaps
   - entry and exit points: made on the right sides when a sub-diagram is created,
     renamed with the parent shape, removed with their inner lines when the line one
     level up is deleted and back on undo, turned round with Reverse direction, kept
@@ -481,8 +515,9 @@ when testing it there.
 
 - **Mermaid import and export**: paste flowchart text (`A --> B{Paid?}`) and get
   a laid-out diagram, or copy a diagram out as text.
-- **Auto-layout ("Tidy up")**: arrange a diagram top-to-bottom or
-  left-to-right with short lines.
+- **Tidy up, better**: keeping groups of the selection in place; line labels
+  kept clear of shapes and a diamond's Y and N (a label of a line passing close by
+  can cover a letter).
 - **Swimlanes and containers**: labelled lanes or boxes that shapes sit in and
   move with.
 - **Several pages in one file**, with tabs (sub-diagrams cover part of this).
