@@ -21,7 +21,8 @@ when testing it there.
 | File         | What it is |
 |--------------|------------|
 | `index.html` | The page: header bar, board, side panel, and all the CSS. Dark or light follows the system; the drawing paper is always light so it matches the exported pictures. |
-| `app.js`     | All the behaviour (about 1450 lines, plain JavaScript, no modules). |
+| `app.js`     | All the behaviour (about 1800 lines, plain JavaScript, no modules). |
+| `pptx.js`    | The PowerPoint export; loaded after `app.js` and uses its globals. |
 | `handoff.md` | This file. |
 | `.claude/launch.json` | Starts `python -m http.server 8777` for the browser pane. |
 
@@ -253,6 +254,32 @@ when testing it there.
   colour, thickness (Thin 1, Normal 1.6, Thick 2.5, Heavy 4), dashed, automatic
   route (when it has bend points), reverse direction and delete. A line under
   the pointer wins over a shape. Both menus use `showMenu()` and `menuClick()`.
+
+- **PPTX export** (`pptx.js`, the PPTX button): one 16:9 slide, the drawing fitted
+  and centred, never larger than 100%. The file is written by hand: a small
+  stored-ZIP writer (`zipFiles()`) and the minimal PowerPoint parts
+  (`pptxParts()`: presentation, one master, one blank layout, theme, slide).
+  - Shapes: rectangle, rounded rectangle, ellipse/circle and diamond are
+    PowerPoint's own shapes; hexagon, parallelogram, cylinder and note are custom
+    outlines (`customGeom()`) with their own four connection points where
+    ShapeIX's blue dots are. Text keeps the header bold, line heights and widths;
+    centred items carry their mark in the text, left-aligned items get real
+    bullets or numbers. The header line and a diamond's Y and N are grouped with
+    their shape.
+  - Lines are connectors attached to connection points (`<a:stCxn>`/`<a:endCxn>`;
+    `SITE` lists which number is which side: built-in boxes top 0, left 1,
+    bottom 2, right 3; ellipses top 0, left 2, bottom 4, right 6 - found by asking
+    PowerPoint). The route is traced with PowerPoint's straight, elbow
+    (bentConnector2-5) or curved connectors; `fit()` tries both turns (0/90
+    degrees) and the flips and picks the one that matches, with the adj values
+    taken from the route's corners. Routes with more than 4 corners become a Z.
+    Right-angle lines that happen to be straight are still elbow connectors.
+  - Limits: labels are separate text boxes and do not follow a moved line;
+    PowerPoint redraws a connector its own way once a shape moves; text that
+    PowerPoint wraps differently can sit slightly off the header line.
+  - Tested by opening the file in PowerPoint through COM, listing which shape
+    and point each connector is attached to, exporting the slide as PNG, then
+    moving every shape and exporting again.
 
 ## State at handoff
 

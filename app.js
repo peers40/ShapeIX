@@ -1425,7 +1425,7 @@ function renderPanel() {
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>
 		<li><kbd>Del</kbd> delete · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy, paste · arrows nudge · <kbd>Enter</kbd> edit text</li>
-		<li>Your work is kept in this browser between visits. <b>Save</b> writes a <code>.json</code> file you can open again; SVG and PNG are pictures.</li>
+		<li>Your work is kept in this browser between visits. <b>Save</b> writes a <code>.json</code> file you can open again; SVG and PNG are pictures; PPTX is a PowerPoint slide with editable shapes and attached lines.</li>
 		</ul></div></div>`;
 	panel.innerHTML = h;
 }

@@ -9,6 +9,7 @@ items, joined by lines that route around other shapes.
 - Decision diamonds with movable Y and N labels
 - Ctrl+drag to copy, undo and redo, snap to grid
 - Save and open `.json` files; export SVG and PNG
+- Export to PowerPoint (`.pptx`): editable shapes, with lines as connectors attached to the shapes
 
 ## Run it
 
