@@ -25,14 +25,48 @@ const TYPES = {
 	cylinder: {label: 'Database', icon: '<path d="M4 4 V14 A9 3 0 0 0 22 14 V4"/><ellipse cx="13" cy="4" rx="9" ry="3"/>'},
 	note: {label: 'Note', icon: '<path d="M3 2 H18 L23 7 V16 H3 Z M18 2 V7 H23"/>'},
 	text: {label: 'Text only', icon: '<path d="M7 4 H19 M13 4 V15"/>'},
+	// Made by the app inside a sub-diagram, one per line into or out of the shape that opens it.
+	gate: {label: 'Entry or exit point', icon: '<path d="M2 3 H19 L24 9 L19 15 H2 Z"/>', hidden: true},
 };
-const COLORS = [
-	{fill: '#ffffff', stroke: '#475569'}, {fill: '#dbeafe', stroke: '#2563eb'},
-	{fill: '#dcfce7', stroke: '#16a34a'}, {fill: '#fef9c3', stroke: '#ca8a04'},
-	{fill: '#ffedd5', stroke: '#ea580c'}, {fill: '#fee2e2', stroke: '#dc2626'},
-	{fill: '#f3e8ff', stroke: '#9333ea'}, {fill: '#e2e8f0', stroke: '#334155'},
-];
-const LINE_COLORS = ['#475569', '#2563eb', '#16a34a', '#ca8a04', '#ea580c', '#dc2626', '#9333ea', '#0f172a'];
+const PICK = () => Object.entries(TYPES).filter(([, t]) => !t.hidden);   // the types you can add
+const TIP = 16;                     // depth of an entry/exit point's arrow tip
+
+// Diagram themes. Each has 8 colour pairs for shapes (same meaning in every theme: neutral, blue,
+// green, yellow, orange, red, purple, dark), 8 line colours (the first is the default line),
+// the text colour, the paper on screen (board) and in exports (bg), the grid and the label box.
+const pairs = list => list.map(([fill, stroke]) => ({fill, stroke}));
+const THEMES = {
+	default: {name: 'Default', board: '#f8fafc', bg: '#ffffff', grid: 'rgba(15, 23, 42, .07)', text: '#0f172a', label: '#ffffff',
+		colors: pairs([['#ffffff', '#475569'], ['#dbeafe', '#2563eb'], ['#dcfce7', '#16a34a'], ['#fef9c3', '#ca8a04'],
+			['#ffedd5', '#ea580c'], ['#fee2e2', '#dc2626'], ['#f3e8ff', '#9333ea'], ['#e2e8f0', '#334155']]),
+		lines: ['#475569', '#2563eb', '#16a34a', '#ca8a04', '#ea580c', '#dc2626', '#9333ea', '#0f172a']},
+	pastel: {name: 'Pastel', board: '#fffdf9', bg: '#fffdf9', grid: 'rgba(60, 40, 20, .06)', text: '#3f3a4a', label: '#fffdf9',
+		colors: pairs([['#ffffff', '#9a94a8'], ['#e0ecff', '#7aa2e3'], ['#dcf5e6', '#6bbf8e'], ['#fff4c9', '#d9b44a'],
+			['#ffe6d5', '#e8946a'], ['#ffe0e6', '#e07a8f'], ['#efe4ff', '#a98bdb'], ['#eceaf2', '#8a849a']]),
+		lines: ['#8a849a', '#7aa2e3', '#6bbf8e', '#d9b44a', '#e8946a', '#e07a8f', '#a98bdb', '#3f3a4a']},
+	ocean: {name: 'Ocean', board: '#f2f8fb', bg: '#f2f8fb', grid: 'rgba(8, 60, 90, .07)', text: '#0b2a3c', label: '#f2f8fb',
+		colors: pairs([['#ffffff', '#3d6b82'], ['#d6ecfa', '#0b6fa4'], ['#d2f3ef', '#0f8f83'], ['#e6f4d7', '#4d8f2a'],
+			['#fde8d0', '#c56b1c'], ['#fbdada', '#b93a3a'], ['#e4e2fb', '#5a4fc4'], ['#d5e3ea', '#1f4a60']]),
+		lines: ['#3d6b82', '#0b6fa4', '#0f8f83', '#4d8f2a', '#c56b1c', '#b93a3a', '#5a4fc4', '#0b2a3c']},
+	earth: {name: 'Earth', board: '#faf6ee', bg: '#faf6ee', grid: 'rgba(80, 50, 20, .07)', text: '#3b2a1a', label: '#faf6ee',
+		colors: pairs([['#fffdf8', '#7a6650'], ['#e3ebe0', '#5b7a52'], ['#efe9cf', '#8a7a2c'], ['#f7e3bd', '#b7832a'],
+			['#f6d9c6', '#b5562b'], ['#efd0c8', '#9c3b2e'], ['#e6dbe8', '#7a5480'], ['#e7ddd0', '#5a4634']]),
+		lines: ['#7a6650', '#5b7a52', '#8a7a2c', '#b7832a', '#b5562b', '#9c3b2e', '#7a5480', '#3b2a1a']},
+	mono: {name: 'Mono', board: '#ffffff', bg: '#ffffff', grid: 'rgba(0, 0, 0, .06)', text: '#111111', label: '#ffffff',
+		colors: pairs([['#ffffff', '#111111'], ['#fafafa', '#3f3f46'], ['#f4f4f5', '#18181b'], ['#e4e4e7', '#27272a'],
+			['#d4d4d8', '#3f3f46'], ['#ffffff', '#71717a'], ['#f4f4f5', '#52525b'], ['#e4e4e7', '#000000']]),
+		lines: ['#3f3f46', '#18181b', '#52525b', '#71717a', '#a1a1aa', '#000000', '#27272a', '#111111']},
+	midnight: {name: 'Midnight', board: '#0f172a', bg: '#0f172a', grid: 'rgba(255, 255, 255, .05)', text: '#e2e8f0', label: '#0f172a',
+		colors: pairs([['#1e293b', '#94a3b8'], ['#172554', '#60a5fa'], ['#052e16', '#4ade80'], ['#3a2f05', '#facc15'],
+			['#431407', '#fb923c'], ['#450a0a', '#f87171'], ['#2e1065', '#c084fc'], ['#334155', '#cbd5e1']]),
+		lines: ['#94a3b8', '#60a5fa', '#4ade80', '#facc15', '#fb923c', '#f87171', '#c084fc', '#e2e8f0']},
+};
+let THEME = THEMES.default, COLORS = THEME.colors, LINE_COLORS = THEME.lines;
+// The theme of the book on screen; prepare() calls it, so it is always current when drawing.
+function useTheme() {
+	THEME = THEMES[book && book.theme] || THEMES.default;
+	COLORS = THEME.colors; LINE_COLORS = THEME.lines;
+}
 
 // ---------- state ----------
 // The file is a top-level diagram plus its sub-diagrams, stored side by side:
@@ -62,7 +96,7 @@ let ROUTES = new Map();         // link id -> right-angle route before spreading
 let SPREAD = new Map();         // 'linkId:from' / 'linkId:to' -> how far that end moves along its side
 let editing = null;             // inline text editor: {kind, id, el, before}
 const UI_STORE = 'shapeix.ui';
-const ui = Object.assign({panel: true, side: 'right', grid: true, snap: true, help: true}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
+const ui = Object.assign({panel: true, side: 'right', grid: true, snap: true, help: true, theme: 'light'},(() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
 const CORNERS = ['top', 'right', 'bottom', 'left'];
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // right, down, left, up
 const SIDES = ['right', 'bottom', 'left', 'top']; // the side each of DIRS points out of
@@ -77,7 +111,9 @@ const r1 = n => Math.round(n * 10) / 10;
 const byId = id => doc.shapes.find(s => s.id === id) || doc.links.find(l => l.id === id);
 const selShapes = () => doc.shapes.filter(s => sel.has(s.id));
 const selLinks = () => doc.links.filter(l => sel.has(l.id));
-const snap = () => JSON.stringify({title: book.title, shapes: book.shapes, links: book.links, subs: book.subs});
+const snap = () => JSON.stringify({title: book.title, theme: book.theme, shapes: book.shapes, links: book.links, subs: book.subs});
+const isGate = s => s && s.type === 'gate';
+const notGates = list => list.filter(s => !isGate(s));
 
 function toast(msg, kind = '') {
 	const t = document.createElement('div');
@@ -89,16 +125,16 @@ function toast(msg, kind = '') {
 // ---------- shapes ----------
 function newShape(type, x, y, colorIndex = lastColor) {
 	const c = COLORS[colorIndex] || COLORS[1];
-	const w = type === 'circle' ? 140 : type === 'diamond' ? 220 : type === 'text' ? 160 : 180;
+	const w = type === 'circle' ? 140 : type === 'diamond' ? 220 : type === 'text' || type === 'gate' ? 160 : 180;
 	return {id: uid('s'), type, x: Math.round(x / GRID) * GRID, y: Math.round(y / GRID) * GRID, w, minH: 0,
 		header: type === 'text' ? 'Text' : TYPES[type].label, items: [],
-		fill: type === 'text' ? 'none' : c.fill, stroke: c.stroke, color: '#0f172a',
+		fill: type === 'text' ? 'none' : c.fill, stroke: c.stroke, color: THEME.text,
 		align: 'center', bullets: 'none', divider: true,
 		yn: {Y: 'bottom', N: 'right'}, showYN: true};   // the Y and N corners of a diamond
 }
 
 function newLink(from, to) {
-	return {id: uid('l'), from, to, style: lastLinkStyle, start: 'none', end: 'arrow', dashed: false, label: '', color: '#475569', width: 1.6, pts: [], fromSide: 'auto', toSide: 'auto'};
+	return {id: uid('l'), from, to, style: lastLinkStyle, start: 'none', end: 'arrow', dashed: false, label: '', color: THEME.lines[0], width: 1.6, pts: [], fromSide: 'auto', toSide: 'auto'};
 }
 
 // ---------- text layout ----------
@@ -128,6 +164,7 @@ function contentWidth(type, W) {
 		case 'hexagon': return W - 2 * HEX - P;
 		case 'parallelogram': return W - 2 * SKEW - P;
 		case 'text': return W - 8;
+		case 'gate': return W - 2 * P - TIP;
 		default: return W - 2 * P;
 	}
 }
@@ -177,6 +214,7 @@ function outline(s, L) {
 		case 'diamond': return [[x + W / 2, y], [x + W, y + H / 2], [x + W / 2, y + H], [x, y + H / 2]];
 		case 'hexagon': return [[x + HEX, y], [x + W - HEX, y], [x + W, y + H / 2], [x + W - HEX, y + H], [x + HEX, y + H], [x, y + H / 2]];
 		case 'parallelogram': return [[x + SKEW, y], [x + W, y], [x + W - SKEW, y + H], [x, y + H]];
+		case 'gate': return [[x, y], [x + W - TIP, y], [x + W, y + H / 2], [x + W - TIP, y + H], [x, y + H]];
 		default: return [[x, y], [x + W, y], [x + W, y + H], [x, y + H]];
 	}
 }
@@ -671,7 +709,7 @@ function shapeBody(s, L) {
 	const x = s.x, y = s.y, W = L.W, H = L.H;
 	const fill = s.type === 'text' ? 'none' : s.fill;
 	const stroke = s.type === 'text' ? 'none' : s.stroke;
-	const A = `fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5" stroke-linejoin="round"`;
+	const A = `fill="${esc(fill)}" stroke="${esc(stroke)}" stroke-width="1.5" stroke-linejoin="round"${s.type === 'gate' ? ' stroke-dasharray="5 3"' : ''}`;
 	const poly = pts => `<path d="M${pts.map(p => r1(p[0]) + ',' + r1(p[1])).join(' L')} Z" ${A}/>`;
 	switch (s.type) {
 		case 'rect': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" rx="2" ${A}/>`;
@@ -700,8 +738,8 @@ function badgeAt(s, L) {
 }
 function subBadge(s, L, forExport) {
 	if (!s.sub) return '';
-	const [x, y] = badgeAt(s, L), st = esc(s.stroke && s.stroke !== 'none' ? s.stroke : '#475569');
-	const icon = `<rect x="${r1(x)}" y="${r1(y)}" width="14" height="14" rx="3" fill="#ffffff" stroke="${st}" stroke-width="1.2"/>`
+	const [x, y] = badgeAt(s, L), st = esc(s.stroke && s.stroke !== 'none' ? s.stroke : THEME.lines[0]);
+	const icon = `<rect x="${r1(x)}" y="${r1(y)}" width="14" height="14" rx="3" fill="${THEME.bg}" stroke="${st}" stroke-width="1.2"/>`
 		+ `<path d="M${r1(x + 7)} ${r1(y + 3.5)} V${r1(y + 10.5)} M${r1(x + 3.5)} ${r1(y + 7)} H${r1(x + 10.5)}" stroke="${st}" stroke-width="1.5"/>`;
 	return forExport ? icon : `<g class="subopen" data-open="${s.id}"><title>Open the sub-diagram</title>${icon}</g>`;
 }
@@ -829,7 +867,7 @@ function linkSVG(l, isSel, forExport) {
 		const m = labelPoint(l, g), lines = String(l.label).split('\n');
 		const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
 		if (!forExport) h += `<g data-label="${l.id}" class="label">`;
-		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="#ffffff" opacity=".92"/>`;
+		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="${THEME.label}" opacity=".92"/>`;
 		lines.forEach((t, i) => {
 			h += `<text x="${r1(m[0])}" y="${r1(m[1] - hh / 2 + 2 + i * 15 + 11.5)}" font-size="12" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
 		});
@@ -855,7 +893,8 @@ function linkSVG(l, isSel, forExport) {
 
 // Layout and line geometry of the diagram on screen.
 function prepare() {
-	LAY = new Map(doc.shapes.map(s => [s.id, layout(s)]));
+	useTheme();
+	LAY =new Map(doc.shapes.map(s => [s.id, layout(s)]));
 	GEOM = new Map(); ROUTES = new Map();
 	SPREAD = spreadEnds();
 }
@@ -871,6 +910,8 @@ function render() {
 	world.setAttribute('transform', `translate(${r1(view.x)},${r1(view.y)}) scale(${view.z})`);
 	world.setAttribute('font-family', FONT);
 	const gs = GRID * 2 * view.z;
+	board.style.backgroundColor = THEME.board;
+	board.style.setProperty('--grid', THEME.grid);
 	board.style.backgroundSize = `${gs}px ${gs}px`;
 	board.style.backgroundPosition = `${view.x}px ${view.y}px`;
 	$('#zoomPct').textContent = Math.round(view.z * 100) + '%';
@@ -886,6 +927,7 @@ function render() {
 function keepLocal() { try { localStorage.setItem(STORE, snap()); } catch (e) { /* storage full or blocked */ } }
 
 function pushUndo(before) {
+	syncGates();
 	if (before === snap()) return;
 	undoStack.push({s: before, trail: trail.slice()});
 	if (undoStack.length > 200) undoStack.shift();
@@ -903,7 +945,7 @@ function change(fn) {
 
 function restore(step) {
 	const d = JSON.parse(step.s);
-	book = {title: d.title, shapes: d.shapes, links: d.links, subs: d.subs || {}};
+	book = {title: d.title, theme: d.theme || 'default', shapes: d.shapes, links: d.links, subs: d.subs || {}};
 	const t = [];
 	for (const id of step.trail || []) { if (!book.subs[id]) break; t.push(id); }
 	if (t.join('/') !== trail.join('/')) { trail = t; sel = new Set(); fitOrRestoreView(); }
@@ -934,9 +976,108 @@ function clean(d) {
 	for (const [id, sd] of Object.entries(d.subs && typeof d.subs === 'object' ? d.subs : {})) {
 		try { if (sd && Array.isArray(sd.shapes)) subs[id] = cleanDiagram(sd); } catch (e) { /* skip a broken one */ }
 	}
-	const b = {version: 2, title: String(d.title || 'Diagram'), shapes: top.shapes, links: top.links, subs};
-	for (const dg of [b, ...Object.values(subs)]) for (const sh of dg.shapes) if (sh.sub && !subs[sh.sub]) delete sh.sub;
-	return pruneSubs(b);
+	const b = {version: 2, title: String(d.title || 'Diagram'), theme: THEMES[d.theme] ? d.theme : 'default', shapes: top.shapes, links: top.links, subs};
+	for (const dg of [b, ...Object.values(subs)]) for (const sh of dg.shapes) if (sh.sub && (!subs[sh.sub] || isGate(sh))) delete sh.sub;
+	pruneSubs(b);
+	syncGates(b);
+	return b;
+}
+
+// ---------- entry and exit points of sub-diagrams ----------
+// Every line into or out of a shape that opens a sub-diagram has a matching "gate" shape inside
+// that sub-diagram ({type: 'gate', ref: the line's id, dir: 'in' or 'out'}), which the shapes in
+// there can connect to. The app makes, names and removes them; you only move them and connect
+// to them. Runs after every change (pushUndo) and on load.
+const shapeName = s => !s ? '?' : isGate(s) ? String(s.header).replace(/^(From|To) /, '') : String(s.header || TYPES[s.type].label).split('\n')[0];
+function syncGates(b = book) {
+	const opened = new Set();
+	for (const e of allDiagrams(b)) {
+		for (const sh of e.dg.shapes) {
+			if (!sh.sub || !b.subs[sh.sub]) continue;
+			opened.add(sh.sub);
+			const sub = b.subs[sh.sub];
+			const outer = e.dg.links.filter(l => l.from === sh.id || l.to === sh.id);
+			const want = new Set(outer.map(l => l.id)), seen = new Set();
+			// Gates whose line is gone (or a second gate for the same line) go, with their lines.
+			const gone = new Set(sub.shapes.filter(s => isGate(s) && (!want.has(s.ref) || seen.has(s.ref) || !seen.add(s.ref))).map(s => s.id));
+			if (gone.size) {
+				sub.shapes = sub.shapes.filter(s => !gone.has(s.id));
+				sub.links = sub.links.filter(l => !gone.has(l.from) && !gone.has(l.to));
+			}
+			for (const l of outer) {
+				const dir = l.to === sh.id ? 'in' : 'out', other = e.dg.shapes.find(s => s.id === (dir === 'in' ? l.from : l.to));
+				const header = (dir === 'in' ? 'From ' : 'To ') + shapeName(other);
+				const items = l.label ? [String(l.label).replace(/\s+/g, ' ')] : [];
+				let g = sub.shapes.find(s => isGate(s) && s.ref === l.id);
+				if (!g) {
+					g = Object.assign(newShape('gate', 0, 0, 0), {ref: l.id, dir, header, items});
+					placeGate(sub, g, gateSide(l, sh, other, dir));
+					sub.shapes.push(g);
+				}
+				if (g.dir !== dir) g.dir = dir;
+				if (g.header !== header) g.header = header;
+				if (g.items.join('\n') !== items.join('\n')) g.items = items;
+			}
+		}
+	}
+	// Gates anywhere else (the top level, say) have no line to stand for.
+	for (const dg of [b, ...Object.keys(b.subs).filter(id => !opened.has(id)).map(id => b.subs[id])]) {
+		if (!dg.shapes.some(isGate)) continue;
+		const gone = new Set(dg.shapes.filter(isGate).map(s => s.id));
+		dg.shapes = dg.shapes.filter(s => !gone.has(s.id));
+		dg.links = dg.links.filter(l => !gone.has(l.from) && !gone.has(l.to));
+	}
+}
+
+// The side of the sub-diagram a new gate goes on: the side of the parent shape the line uses
+// (chosen, or else the one facing the shape at its other end).
+function gateSide(l, sh, other, dir) {
+	const chosen = dir === 'in' ? l.toSide : l.fromSide;
+	if (chosen && chosen !== 'auto') return chosen;
+	if (!other) return dir === 'in' ? 'left' : 'right';
+	const A = layout(sh), B = layout(other);
+	const dx = other.x + B.W / 2 - (sh.x + A.W / 2), dy = other.y + B.H / 2 - (sh.y + A.H / 2);
+	return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top');
+}
+
+// Puts gate g on that side of what is in the sub-diagram, clear of every shape there.
+// near: a shape it should sit beside (when a shape was moved in with its line).
+function placeGate(sub, g, side, near = null) {
+	const L = layout(g), boxes = sub.shapes.filter(s => s !== g).map(s => { const M = layout(s); return {s, x: s.x, y: s.y, w: M.W, h: M.H}; });
+	const real = boxes.filter(b => !isGate(b.s));
+	const x0 = real.length ? Math.min(...real.map(b => b.x)) : 0, y0 = real.length ? Math.min(...real.map(b => b.y)) : 0;
+	const x1 = real.length ? Math.max(...real.map(b => b.x + b.w)) : 400, y1 = real.length ? Math.max(...real.map(b => b.y + b.h)) : 200;
+	const nb = near && boxes.find(b => b.s === near);
+	const along = side === 'left' || side === 'right';
+	let x = side === 'left' ? x0 - 90 - L.W : side === 'right' ? x1 + 90 : nb ? nb.x + nb.w / 2 - L.W / 2 : x0;
+	let y = side === 'top' ? y0 - 80 - L.H : side === 'bottom' ? y1 + 80 : nb ? nb.y + nb.h / 2 - L.H / 2 : y0;
+	const hits = () => boxes.some(b => x < b.x + b.w + 20 && x + L.W + 20 > b.x && y < b.y + b.h + 20 && y + L.H + 20 > b.y);
+	for (let i = 0; i < 60 && hits(); i++) { if (along) y += L.H + 30; else x += L.W + 30; }
+	g.x = Math.round(x / GRID) * GRID; g.y = Math.round(y / GRID) * GRID;
+}
+
+// The parent shape's line a gate stands for: {link, trail of the parent diagram}.
+function gateLink(g) {
+	if (!isGate(g) || !trail.length) return null;
+	const up = trail.slice(0, -1), dg = up.length ? book.subs[up[up.length - 1]] : book;
+	const link = dg && dg.links.find(l => l.id === g.ref);
+	return link ? {link, trail: up} : null;
+}
+// Shows the parent diagram with the gate's line selected.
+function showGateLink(g) {
+	const r = gateLink(g);
+	if (!r) return;
+	goTo(r.trail);
+	sel = new Set([r.link.id]); render(); renderPanel();
+}
+
+// Gates in sub-diagrams of copied shapes still name the original lines; point them at the copies.
+// shapes: the copied shapes (their sub is already the copied sub-diagram); map: old line id -> new.
+function remapGates(shapes, subs, map) {
+	for (const sh of shapes) {
+		const sub = sh.sub && subs[sh.sub];
+		if (sub) for (const g of sub.shapes) if (isGate(g) && map[g.ref]) g.ref = map[g.ref];
+	}
 }
 
 // One diagram's shapes and links, checked.
@@ -996,6 +1137,7 @@ function loadDoc(d, handle = null) {
 function fileText() {
 	pruneSubs();
 	const out = {version: 2, app: 'ShapeIX', title: book.title, shapes: book.shapes, links: book.links};
+	if (book.theme && book.theme !== 'default') out.theme = book.theme;
 	if (Object.keys(book.subs).length) out.subs = book.subs;
 	return JSON.stringify(out, null, '\t') + '\n';
 }
@@ -1120,7 +1262,7 @@ function exportSVG() {
 	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), false, true);
 	for (const l of doc.links) h += linkSVG(l, false, true);
 	return {b, text: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x)} ${r1(b.y)} ${r1(b.w)} ${r1(b.h)}" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" font-family='${FONT}'>`
-		+ `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="#ffffff"/>${h}</svg>\n`};
+		+ `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="${THEME.bg}"/>${h}</svg>\n`};
 }
 
 function downloadSVG() {
@@ -1190,6 +1332,12 @@ function addShape(type, at) {
 
 function deleteSelected(sure = false) {
 	if (!sel.size) return;
+	if (selShapes().some(isGate)) {
+		// Entry and exit points belong to the lines one level up; they stay.
+		for (const s of selShapes()) if (isGate(s)) sel.delete(s.id);
+		toast('Entry and exit points follow the lines of the shape one level up. Change or delete that line there.');
+		if (!sel.size) { render(); renderPanel(); return; }
+	}
 	const n = selShapes().reduce((k, s) => k + (s.sub ? countShapes(s.sub) : 0), 0);
 	if (n && !sure) {
 		ask('Delete with sub-diagrams?', `The selection has sub-diagrams with ${n} shape${n > 1 ? 's' : ''} in them; they are deleted too. Undo brings everything back.`,
@@ -1206,7 +1354,7 @@ function deleteSelected(sure = false) {
 }
 
 function copySelected() {
-	const shapes = selShapes();
+	const shapes = notGates(selShapes());
 	if (!shapes.length) return false;
 	const ids = new Set(shapes.map(s => s.id));
 	const copies = JSON.parse(JSON.stringify(shapes));
@@ -1218,9 +1366,11 @@ function paste() {
 	if (!clipboard) return;
 	const c = JSON.parse(clipboard), map = {};
 	for (const s of c.shapes) { map[s.id] = uid('s'); s.id = map[s.id]; s.x += 30; s.y += 30; }
-	for (const l of c.links) { l.id = uid('l'); l.from = map[l.from]; l.to = map[l.to]; l.pts = (l.pts || []).map(p => [p[0] + 30, p[1] + 30]); }
+	const lmap = {};
+	for (const l of c.links) { l.id = lmap[l.id] = uid('l'); l.from = map[l.from]; l.to = map[l.to]; l.pts = (l.pts || []).map(p => [p[0] + 30, p[1] + 30]); }
 	clipboard = JSON.stringify(c);          // the next paste lands further on
 	const subs = cloneSubs(c.shapes, c.subs || {});
+	remapGates(c.shapes, subs, lmap);
 	change(() => { Object.assign(book.subs, subs); doc.shapes.push(...c.shapes); doc.links.push(...c.links); });
 	sel = new Set(c.shapes.map(s => s.id)); render(); renderPanel();
 }
@@ -1310,10 +1460,12 @@ function smartGuides(start, dx, dy) {
 
 // Ctrl+drag: put copies of the selected shapes (and the lines between them) on the board and move those.
 function copyForDrag() {
-	const shapes = selShapes(), map = {};
+	const shapes = notGates(selShapes()), map = {}, lmap = {};
 	const copies = shapes.map(s => { const c = JSON.parse(JSON.stringify(s)); c.id = map[s.id] = uid('s'); return c; });
-	const links = doc.links.filter(l => map[l.from] && map[l.to]).map(l => Object.assign(JSON.parse(JSON.stringify(l)), {id: uid('l'), from: map[l.from], to: map[l.to]}));
-	Object.assign(book.subs, cloneSubs(copies, book.subs));
+	const links = doc.links.filter(l => map[l.from] && map[l.to]).map(l => Object.assign(JSON.parse(JSON.stringify(l)), {id: lmap[l.id] = uid('l'), from: map[l.from], to: map[l.to]}));
+	const subs = cloneSubs(copies, book.subs);
+	remapGates(copies, subs, lmap);
+	Object.assign(book.subs, subs);
 	doc.shapes.push(...copies); doc.links.push(...links);
 	sel = new Set(copies.map(s => s.id));
 }
@@ -1579,7 +1731,7 @@ const OPPOSITE = {top: 'bottom', bottom: 'top', left: 'right', right: 'left'};
 let quick = null;   // {from, side, at} while the shape picker is open
 
 function quickAdd(from, side, at, cx, cy) {
-	const h = `<div class="mHead">Add a connected shape</div><div class="mTypes">${Object.entries(TYPES).map(([k, t]) =>
+	const h = `<div class="mHead">Add a connected shape</div><div class="mTypes">${PICK().map(([k, t]) =>
 		`<button data-m="qadd" data-v="${k}" class="${k === lastType ? 'on' : ''}" title="${t.label}"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('')}</div>`;
 	showMenu(h, cx + 8, cy + 8);
 	quick = {from, side, at};
@@ -1626,7 +1778,10 @@ function onDouble(t, e) {
 		renderPanel();
 	}
 	else if (t.closest('[data-addbend]') || t.closest('[data-yn]')) return;
-	else if (t.closest('[data-shape]')) startEdit(t.closest('[data-shape]').dataset.shape);
+	else if (t.closest('[data-shape]')) {
+		const s = byId(t.closest('[data-shape]').dataset.shape);
+		if (isGate(s)) showGateLink(s); else if (s) startEdit(s.id);
+	}
 	else if (t.closest('[data-link]')) startEdit(t.closest('[data-link]').dataset.link);
 	else { const w = toWorld(e); const s = addShape(lastType, {x: w.x, y: w.y}); startEdit(s.id, true); }
 }
@@ -1660,12 +1815,12 @@ document.addEventListener('keydown', e => {
 	if (mod && k === 'd') { e.preventDefault(); duplicate(); return; }
 	if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected(); return; }
 	if (e.key === 'Escape') { sel = new Set(); render(); renderPanel(); return; }
-	if (e.key === 'Enter' && sel.size === 1) { e.preventDefault(); startEdit([...sel][0]); return; }
+	if (e.key === 'Enter' && sel.size === 1) { e.preventDefault(); const o = byId([...sel][0]); isGate(o) ? showGateLink(o) : startEdit(o.id); return; }
 	const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
 	if (mod && arrows[e.key] && sel.size === 1 && selShapes().length === 1) {
 		e.preventDefault();
 		const s = selShapes()[0];
-		placeConnected(s.id, {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom'}[e.key], s.type === 'text' ? lastType : s.type, null);
+		placeConnected(s.id, {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom'}[e.key], s.type === 'text' || isGate(s) ? lastType : s.type, null);
 		return;
 	}
 	if (arrows[e.key] && selShapes().length) {
@@ -1681,6 +1836,42 @@ const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : 
 const sideOpts = cur => SIDE_NAMES.map(s => opt(s, cur || 'auto', s === 'auto' ? 'Best side' : s[0].toUpperCase() + s.slice(1))).join('');
 const same = (list, k) => list.every(o => o[k] === list[0][k]) ? list[0][k] : '';
 
+// One button per diagram theme: its paper with a few of its shape colours on it.
+function themeCards() {
+	const cur = book.theme || 'default';
+	return `<div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-act="theme" data-v="${k}" class="${k === cur ? 'on' : ''}" title="${t.name} theme">`
+		+ `<span class="tPaper" style="background:${t.board}">${[1, 2, 4, 6].map(i => `<i style="background:${t.colors[i].fill};border-color:${t.colors[i].stroke}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>`;
+}
+
+// Switches the file to another theme. Colours taken from the old theme's presets become the same
+// presets of the new one (pair 3 stays pair 3, the theme's text colour stays its text colour);
+// colours picked by hand stay as they are. One undo step.
+function setTheme(key) {
+	if (!THEMES[key] || (book.theme || 'default') === key) return;
+	const A = THEMES[book.theme] || THEMES.default, B = THEMES[key];
+	const low = v => String(v || '').toLowerCase();
+	change(() => {
+		for (const {dg} of allDiagrams()) {
+			for (const s of dg.shapes) {
+				let i = A.colors.findIndex(c => low(c.fill) === low(s.fill) && low(c.stroke) === low(s.stroke));
+				if (i >= 0) { s.fill = B.colors[i].fill; s.stroke = B.colors[i].stroke; }
+				else if (s.fill === 'none' || s.type === 'text') {
+					i = A.colors.findIndex(c => low(c.stroke) === low(s.stroke));
+					if (i >= 0) s.stroke = B.colors[i].stroke;
+				}
+				if (low(s.color) === low(A.text)) s.color = B.text;
+			}
+			for (const l of dg.links) {
+				const i = A.lines.findIndex(c => low(c) === low(l.color));
+				if (i >= 0) l.color = B.lines[i];
+			}
+		}
+		book.theme = key;
+	});
+	renderPanel();
+	toast(`${B.name} theme`);
+}
+
 function swatches() {
 	return `<div class="swatches">${COLORS.map((c, i) => `<button data-act="color" data-c="${i}" title="Colour ${i + 1}" style="background:${c.fill};border-color:${c.stroke}"></button>`).join('')}</div>`;
 }
@@ -1693,7 +1884,7 @@ function shapeFields(list) {
 		h += `<div class="f"><label>Header</label><input type="text" data-f="header" value="${esc(one.header)}" placeholder="Title of the shape"></div>`;
 		h += `<div class="f"><label>Items, one per line</label><textarea data-f="items" rows="6" placeholder="First item&#10;Second item">${esc(one.items.join('\n'))}</textarea></div>`;
 	}
-	h += `<div class="two"><div class="f"><label>Shape</label><select data-f="type">${type ? '' : opt('', '', '(mixed)')}${Object.entries(TYPES).map(([k, t]) => opt(k, type, t.label)).join('')}</select></div>`;
+	h += `<div class="two"><div class="f"><label>Shape</label><select data-f="type">${type ? '' : opt('', '', '(mixed)')}${PICK().map(([k, t]) => opt(k, type, t.label)).join('')}</select></div>`;
 	h += `<div class="f"><label>Width</label><input type="number" data-f="w" min="40" step="10" value="${same(list, 'w')}"></div></div>`;
 	h += `<div class="f"><label>Colour</label>${swatches()}</div>`;
 	h += `<div class="three"><div class="f"><label>Fill</label><input type="color" data-f="fill" value="${/^#[0-9a-f]{6}$/i.test(same(list, 'fill')) ? same(list, 'fill') : '#ffffff'}"></div>`;
@@ -1710,9 +1901,18 @@ function shapeFields(list) {
 
 function renderPanel() {
 	commitPanel();
-	const shapes = selShapes(), links = selLinks();
+	const links = selLinks(), gates = selShapes().filter(isGate);
+	const shapes = gates.length && gates.length === sel.size ? [] : notGates(selShapes());
 	let h = '';
-	if (shapes.length === 1 && !links.length) {
+	if (gates.length === 1 && sel.size === 1) {
+		const g = gates[0], r = gateLink(g), parent = subName(trail[trail.length - 1]);
+		const from = g.dir === 'in' ? shapeName(g) : parent, to = g.dir === 'in' ? parent : shapeName(g);
+		h += `<div class="sec"><h2>${g.dir === 'in' ? 'Entry point' : 'Exit point'}</h2>
+			<div class="hint">The line from <b>${esc(from)}</b> to <b>${esc(to)}</b>${r && r.link.label ? ` (“${esc(r.link.label)}”)` : ''} ${g.dir === 'in' ? 'comes in' : 'goes out'} here.
+			Connect it to the shapes in this sub-diagram with its blue dots.</div>
+			<div class="hint">It follows that line: to change or remove it, change the line one level up.</div>
+			<div class="row"><button data-act="gateup">↑ Show the line</button></div></div>`;
+	} else if (shapes.length === 1 && !links.length) {
 		h += `<div class="sec"><h2>Shape</h2>${shapeFields(shapes)}
 			<div class="row"><button data-act="dup" title="Ctrl+D">Duplicate</button><button data-act="front">To front</button><button data-act="back">To back</button></div>
 			<div class="row"><button data-act="del" class="danger" title="Delete">Delete</button></div></div>`;
@@ -1735,7 +1935,9 @@ function renderPanel() {
 			${l.pts && l.pts.length ? '<div class="row"><button data-act="unbend">Automatic route</button></div>' : ''}
 			<div class="row"><button data-act="reverse">Reverse direction</button><button data-act="del" class="danger">Delete</button></div></div>`;
 	} else if (sel.size) {
-		h += `<div class="sec"><h2>${shapes.length} shapes${links.length ? `, ${links.length} connections` : ''}</h2>`;
+		const n = shapes.length || gates.length;
+		h += `<div class="sec"><h2>${n} ${shapes.length ? 'shapes' : 'entry and exit points'}${links.length ? `, ${links.length} connections` : ''}</h2>`;
+		if (gates.length && shapes.length) h += `<div class="hint">Entry and exit points move with the rest, but keep their own look.</div>`;
 		if (shapes.length) {
 			h += shapeFields(shapes);
 			if (shapes.length > 1) h += `<div class="f"><label>Line up</label>
@@ -1746,15 +1948,17 @@ function renderPanel() {
 	} else {
 		h += `<div class="sec"><h2>${trail.length ? 'Sub-diagram' : 'Diagram'}</h2>`
 			+ (trail.length ? `<div class="hint">Inside <b>${esc(subName(trail[trail.length - 1]))}</b>. <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back.</div><div class="row"><button data-act="up">↑ Back to ${esc(trail.length > 1 ? subName(trail[trail.length - 2]) : 'the top level')}</button></div>` : '')
-			+ `<div class="hint">${doc.shapes.length} shapes, ${doc.links.length} connections.</div>
-			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div></div>`;
+			+ `<div class="hint">${doc.shapes.filter(s => !isGate(s)).length} shapes, ${doc.links.length} connections${doc.shapes.some(isGate) ? `, ${doc.shapes.filter(isGate).length} entry and exit points` : ''}.</div>
+			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div>
+			<div class="f"><label>Theme (the whole file)</label>${themeCards()}</div></div>`;
 	}
 	h += `<div class="sec"><details id="howTo"${ui.help ? ' open' : ''}><summary>How to</summary><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
 		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Drop it on empty space to pick a new shape there, already connected. Lines go around shapes; select one and drag its small rings to bend it, drag an end square onto another shape to reconnect it, or drag its label along it.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>→</kbd> (or another arrow) adds a connected shape on that side of the selected one.</li>
-		<li>A shape can hold a sub-diagram: right-click it and pick <b>Create sub-diagram</b>, or select several shapes and pick <b>Move into a sub-diagram</b>. Click the ⊞ on a shape to open it; <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back.</li>
+		<li>A shape can hold a sub-diagram: right-click it and pick <b>Create sub-diagram</b>, or select several shapes and pick <b>Move into a sub-diagram</b>. Click the ⊞ on a shape to open it; <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back. Inside, each line into or out of that shape shows as a dashed entry or exit point to connect to; double-click one to see its line.</li>
+		<li>Pick a diagram theme here (with nothing selected) or in View, where the app itself can also go light or dark.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it. Red guides show when it lines up with another shape; hold <kbd>Alt</kbd> to move freely.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands. The same commands are in the File, Edit and View menus.</li>
@@ -1775,7 +1979,7 @@ function focusField(f) {
 function applyField(el) {
 	const f = el.dataset.f;
 	if (!f) return;
-	const list = el.dataset.kind === 'link' ? selLinks() : selShapes();
+	const list = el.dataset.kind === 'link' ? selLinks() : notGates(selShapes());
 	const v = el.type === 'checkbox' ? el.checked : el.value;
 	for (const o of list) {
 		if (f === 'items') o.items = v.split('\n');
@@ -1814,8 +2018,10 @@ panel.addEventListener('click', e => {
 	if (act === 'color') {
 		const c = COLORS[+b.dataset.c];
 		lastColor = +b.dataset.c;
-		change(() => selShapes().forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
+		change(() => notGates(selShapes()).forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
 	}
+	if (act === 'theme') { setTheme(b.dataset.v); return; }
+	if (act === 'gateup') { showGateLink(selShapes()[0]); return; }
 	if (act === 'lcolor') change(() => selLinks().forEach(l => { l.color = b.dataset.c; }));
 	if (act === 'del') deleteSelected();
 	if (act === 'dup') duplicate();
@@ -1858,14 +2064,20 @@ function openShapeMenu(id, x, y) {
 	if (!sel.has(id)) sel = new Set([id]);
 	sel = new Set([...sel].filter(k => doc.shapes.some(s => s.id === k)));   // shapes only
 	renderPanel(); render();
-	const list = selShapes();
-	if (!list.length) return;
+	const list = notGates(selShapes());
+	if (!list.length) {
+		const g = selShapes().find(isGate);
+		if (g) showMenu(`<div class="mHead">${g.dir === 'in' ? 'Entry point' : 'Exit point'}: ${esc(shapeName(g))}</div>`
+			+ `<button class="mItem" data-m="gateup">↑ Show the line one level up</button><div class="mSep"></div>`
+			+ `<button class="mItem" data-m="front">To front</button><button class="mItem" data-m="back">To back</button>`, x, y);
+		return;
+	}
 	const type = same(list, 'type'), align = same(list, 'align'), bullets = same(list, 'bullets');
 	const on = (cur, v) => cur === v ? ' on' : '';
 	const hex = (v, d) => /^#[0-9a-f]{6}$/i.test(v) ? v : d;
 	let h = `<div class="mHead">${list.length === 1 ? esc(list[0].header || TYPES[list[0].type].label) : list.length + ' shapes'}</div>`;
 	if (list.length === 1) h += `<button class="mItem" data-m="edit">Edit text<span class="mKey">Enter</span></button>`;
-	h += `<div class="mSep"></div><div class="mLabel">Shape</div><div class="mTypes">${Object.entries(TYPES).map(([k, t]) =>
+	h += `<div class="mSep"></div><div class="mLabel">Shape</div><div class="mTypes">${PICK().map(([k, t]) =>
 		`<button data-m="type" data-v="${k}" class="${on(type, k)}" title="${t.label}"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('')}</div>`;
 	h += `<div class="mLabel">Colour</div><div class="mSw">${COLORS.map((c, i) =>
 		`<button data-m="color" data-v="${i}" title="Colour ${i + 1}" style="background:${c.fill};border-color:${c.stroke}"></button>`).join('')}</div>`;
@@ -1954,14 +2166,17 @@ function menuColor(e) {
 	const f = e.target.dataset.mf;
 	if (!f) return;
 	if (menuBefore === null) menuBefore = snap();
-	selShapes().forEach(s => { s[f] = e.target.value; });
+	notGates(selShapes()).forEach(s => { s[f] = e.target.value; });
 	render();
 }
 
 function menuClick(e) {
 	const b = e.target.closest('[data-m]');
 	if (!b) return;
-	const m = b.dataset.m, v = b.dataset.v, list = selShapes(), lines = selLinks();
+	const m = b.dataset.m, v = b.dataset.v, all = selShapes(), list = notGates(all), lines = selLinks();
+	if (m === 'gateup') { const g = all.find(isGate); closeMenu(); if (g) showGateLink(g); return; }
+	if (m === 'dtheme') { closeMenu(); setTheme(v); return; }
+	if (m === 'apptheme') { closeMenu(); ui.theme = v; applyUI(); return; }
 	const cmd = {new: newDiagram, open: openFile, save: () => saveFile(false), saveas: () => saveFile(true),
 		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo,
 		cut: () => { if (copySelected()) deleteSelected(); }, copy: copySelected, paste, selall: () => { sel = new Set(doc.shapes.map(s => s.id)); renderPanel(); render(); },
@@ -1993,7 +2208,7 @@ function menuClick(e) {
 	}
 	if (m === 'front' || m === 'back') change(() => {
 		const rest = doc.shapes.filter(s => !sel.has(s.id));
-		doc.shapes = m === 'front' ? [...rest, ...list] : [...list, ...rest];
+		doc.shapes = m === 'front' ? [...rest, ...all] : [...all, ...rest];
 	});
 	// Lines
 	if (m === 'style') { lastLinkStyle = v; change(() => lines.forEach(l => { l.style = v; })); }
@@ -2036,7 +2251,7 @@ function goUp() { if (trail.length) goTo(trail.slice(0, -1)); }
 
 function createSub(shapeId) {
 	const s = byId(shapeId);
-	if (!s || s.sub) return;
+	if (!s || s.sub || isGate(s)) return;
 	const id = uid('d');
 	change(() => { book.subs[id] = {shapes: [], links: []}; s.sub = id; });
 	goTo([...trail, id]);
@@ -2082,7 +2297,7 @@ function cloneSubs(shapes, src) {
 // The selected shapes (and the lines between them) go into a new sub-diagram; one new shape takes
 // their place, and lines that went in or out of the group now attach to it.
 function moveIntoSub() {
-	const shapes = selShapes();
+	const shapes = notGates(selShapes());
 	if (!shapes.length) return;
 	const ids = new Set(shapes.map(s => s.id));
 	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -2094,12 +2309,28 @@ function moveIntoSub() {
 	change(() => {
 		const inner = doc.links.filter(l => ids.has(l.from) && ids.has(l.to));
 		const keep = doc.links.filter(l => !ids.has(l.from) && !ids.has(l.to));
+		const sub = {shapes, links: inner};
+		book.subs[id] = sub;
 		for (const l of doc.links.filter(l => ids.has(l.from) !== ids.has(l.to))) {
-			if (ids.has(l.from)) { l.from = P.id; l.fromSide = 'auto'; } else { l.to = P.id; l.toSide = 'auto'; }
+			// Inside, the line now runs between the shape it was on and a new entry or exit point.
+			const out = ids.has(l.from), mine = byId(out ? l.from : l.to), other = byId(out ? l.to : l.from);
+			const twin = keep.find(k => k.from === (out ? P.id : l.from) && k.to === (out ? l.to : P.id));
+			const ref = twin ? twin.id : l.id;
+			let g = sub.shapes.find(s => isGate(s) && s.ref === ref);
+			if (!g) {
+				g = Object.assign(newShape('gate', 0, 0, 0), {ref, dir: out ? 'out' : 'in', header: (out ? 'To ' : 'From ') + shapeName(other), items: []});
+				const ML = layout(mine), OL = layout(other), dx = other.x + OL.W / 2 - (mine.x + ML.W / 2), dy = other.y + OL.H / 2 - (mine.y + ML.H / 2);
+				placeGate(sub, g, Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top'), mine);
+				sub.shapes.push(g);
+			}
+			const inside = Object.assign(newLink(out ? mine.id : g.id, out ? g.id : mine.id),
+				{style: l.style, color: l.color, width: l.width, dashed: l.dashed, start: l.start, end: l.end,
+					fromSide: out ? l.fromSide : 'auto', toSide: out ? 'auto' : l.toSide});
+			if (!sub.links.some(k => k.from === inside.from && k.to === inside.to)) sub.links.push(inside);
+			if (out) { l.from = P.id; l.fromSide = 'auto'; } else { l.to = P.id; l.toSide = 'auto'; }
 			l.pts = [];
-			if (!keep.some(k => k.from === l.from && k.to === l.to)) keep.push(l);
+			if (!twin) keep.push(l);
 		}
-		book.subs[id] = {shapes, links: inner};
 		P.sub = id;
 		doc.shapes = [...doc.shapes.filter(s => !ids.has(s.id)), P];
 		doc.links = keep;
@@ -2121,6 +2352,7 @@ $('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-
 // ---------- menu bar ----------
 const mItem = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
 const mTick = (m, label, on, key = '') => `<button class="mItem" data-m="${m}"><span class="mTick">${on ? '✓' : ''}</span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
+const mPick = (m, v, label, on) => `<button class="mItem" data-m="${m}" data-v="${v}"><span class="mTick">${on ? '✓' : ''}</span>${label}</button>`;
 const MENUS = {
 	file: () => mItem('new', 'New') + mItem('open', 'Open…', 'Ctrl+O') + mItem('save', 'Save', 'Ctrl+S') + mItem('saveas', 'Save as…', 'Ctrl+Shift+S')
 		+ '<div class="mSep"></div><div class="mLabel">Export</div>'
@@ -2132,7 +2364,9 @@ const MENUS = {
 	view: () => mTick('snap', 'Snap to grid', snapOn) + mTick('grid', 'Show grid', ui.grid) + '<div class="mSep"></div>'
 		+ mTick('panel', 'Panel', ui.panel, 'Ctrl+\\') + mItem('side', ui.side === 'left' ? 'Panel on the right' : 'Panel on the left') + '<div class="mSep"></div>'
 		+ mItem('zin', 'Zoom in') + mItem('zout', 'Zoom out') + mItem('fit', 'Fit the drawing') + '<div class="mSep"></div>'
-		+ mTick('full', 'Full screen', fullMode, 'F11'),
+		+ mTick('full', 'Full screen', fullMode, 'F11') + '<div class="mSep"></div>'
+		+ '<div class="mLabel">App</div>' + mPick('apptheme', 'light', 'Light', ui.theme !== 'dark') + mPick('apptheme', 'dark', 'Dark', ui.theme === 'dark')
+		+ '<div class="mLabel">Diagram theme</div>' + Object.entries(THEMES).map(([k, t]) => mPick('dtheme', k, t.name, (book.theme || 'default') === k)).join(''),
 };
 let menuOf = null;   // the menu-bar button whose menu is open
 function openBarMenu(btn) {
@@ -2167,7 +2401,7 @@ canvas.addEventListener('contextmenu', e => {
 canvas.addEventListener('wheel', () => closeMenu(), {passive: true});
 
 // ---------- header bar ----------
-$('#shapeBar').innerHTML = Object.entries(TYPES).map(([k, t]) =>
+$('#shapeBar').innerHTML = PICK().map(([k, t]) =>
 	`<button data-type="${k}" title="Add a ${t.label.toLowerCase()} shape"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('');
 $('#shapeBar').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) { finishEdit(); const s = addShape(b.dataset.type); startEdit(s.id, true); } });
 $('#title').addEventListener('focus', () => { panelBefore = snap(); });
@@ -2178,7 +2412,7 @@ async function newDiagram() {
 	finishEdit();
 	if (!await okToReplace('Start a new diagram?')) return;
 	const before = {s: snap(), trail: trail.slice()};
-	book = {version: 2, title: 'Untitled diagram', shapes: [], links: [], subs: {}}; trail = []; views.clear();
+	book = {version: 2, title: 'Untitled diagram', theme: book.theme || 'default', shapes: [], links: [], subs: {}}; trail = []; views.clear();
 	fileHandle = null; savedSnap = null; sel = new Set();
 	undoStack.push(before); redoStack = [];
 	$('#title').value = doc.title;
@@ -2219,6 +2453,7 @@ function startEdit(id, selectAll = false) {
 	commitPanel();
 	const o = byId(id);
 	if (!o) return;
+	if (isGate(o)) { toast('An entry or exit point is named after its line one level up. Double-click it to go there.'); return; }
 	const kind = doc.shapes.includes(o) ? 'shape' : 'link';
 	sel = new Set([id]);
 	const el = document.createElement('div');
@@ -2285,13 +2520,14 @@ function placeEditor() {
 		x = o.x + (L.W - L.cw) / 2; y = L.top;
 		el.style.width = Math.max(30, L.cw) + 'px';
 		el.style.textAlign = o.align === 'left' ? 'left' : 'center';
-		el.style.color = o.color || '#0f172a';
+		el.style.color = o.color || THEME.text;
 	} else {
 		const g = linkGeom(o);
 		if (!g) return;
 		[x, y] = labelPoint(o, g);
 		extra = ' translate(-50%, -50%)';
-		el.style.color = o.color || '#475569';
+		el.style.color = o.color || THEME.lines[0];
+		el.style.background = THEME.label;
 	}
 	el.style.transform = `translate(${r1(view.x)}px, ${r1(view.y)}px) scale(${view.z}) translate(${r1(x)}px, ${r1(y)}px)${extra}`;
 }
@@ -2299,6 +2535,7 @@ function placeEditor() {
 // ---------- the side panel: shown or hidden, left or right ----------
 function applyUI() {
 	const lay = $('.layout');
+	document.documentElement.classList.toggle('dark', ui.theme === 'dark');
 	lay.classList.toggle('left', ui.side === 'left');
 	lay.classList.toggle('nopanel', !ui.panel);
 	$('#sideBtn').textContent = ui.side === 'left' ? 'Move right ⇥' : '⇤ Move left';
@@ -2307,7 +2544,7 @@ function applyUI() {
 	render();
 }
 function saveUI() {
-	try { localStorage.setItem(UI_STORE, JSON.stringify({panel: ui.panel, side: ui.side, grid: ui.grid, snap: snapOn, help: ui.help})); } catch (e) { /* blocked */ }
+	try { localStorage.setItem(UI_STORE, JSON.stringify({panel: ui.panel, side: ui.side, grid: ui.grid, snap: snapOn, help: ui.help, theme: ui.theme})); } catch (e) { /* blocked */ }
 }
 function toggleSnap() { snapOn = !snapOn; saveUI(); render(); }
 function toggleGrid() { ui.grid = !ui.grid; saveUI(); render(); }

@@ -76,7 +76,8 @@ function pptxParts(slides, title) {
 		+ `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>`
 		+ `<p:txStyles><p:titleStyle>${lvl(4400)}</p:titleStyle><p:bodyStyle>${lvl(1800)}</p:bodyStyle><p:otherStyle>${lvl(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`;
 	const layout = XML + `<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
-	const slideXMLs = slides.map(sl => XML + `<p:sld ${NS}><p:cSld><p:spTree>${EMPTY_TREE}${sl.tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
+	const bg = `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${THEME.bg.slice(1).toUpperCase()}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
+	const slideXMLs = slides.map(sl => XML + `<p:sld ${NS}><p:cSld>${bg}<p:spTree>${EMPTY_TREE}${sl.tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
 	const pres = XML + `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`
 		+ `<p:sldIdLst>${slides.map((sl, i) => `<p:sldId id="${256 + i}" r:id="rIdS${i + 1}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${SLIDE_W}" cy="${SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
 	const core = XML + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`
@@ -139,7 +140,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		const id = nextId++;
 		return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name} ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`
 			+ `<p:spPr>${xfrm(X(cx - w / 2), Y(cy - h / 2), E(w), E(h))}<a:prstGeom prst="${bg ? 'roundRect' : 'rect'}"><a:avLst/></a:prstGeom>`
-			+ `${bg ? fillXML('FFFFFF', 92000) : '<a:noFill/>'}<a:ln><a:noFill/></a:ln></p:spPr>`
+			+ `${bg ? fillXML(hex(THEME.label, 'FFFFFF'), 92000) : '<a:noFill/>'}<a:ln><a:noFill/></a:ln></p:spPr>`
 			+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>`
 			+ lines.map(t => `<a:p><a:pPr algn="ctr">${spacing(px * 1.25)}</a:pPr>${run(t, px, col, bold)}</a:p>`).join('')
 			+ `</p:txBody></p:sp>`;
@@ -155,7 +156,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		else if (PRESET[s.type]) geom = `<a:prstGeom prst="${PRESET[s.type]}"><a:avLst/></a:prstGeom>`;
 		else geom = customGeom(s, L, w, h);
 		const fill = s.type === 'text' || s.fill === 'none' ? '<a:noFill/>' : fillXML(hex(s.fill, 'FFFFFF'));
-		const line = s.type === 'text' ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${E(1.5)}">${fillXML(hex(s.stroke, '475569'))}<a:round/></a:ln>`;
+		const line = s.type === 'text' ? '<a:ln><a:noFill/></a:ln>' : `<a:ln w="${E(1.5)}">${fillXML(hex(s.stroke, '475569'))}${s.type === 'gate' ? '<a:prstDash val="dash"/>' : ''}<a:round/></a:ln>`;
 		// Text: header bold, then the items, with the same insets and line heights as on screen.
 		// PowerPoint's built-in shapes already keep text inside part of the shape (a diamond the
 		// middle half, an ellipse the inner 71%, a rounded rectangle clear of its corners); the
@@ -196,7 +197,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		if (s.sub && jump.has(s.id)) {
 			const [bx0, by0] = badgeAt(s, L), bid = nextId++, c = hex(s.stroke, '475569');
 			extras.push({x0: bx0, y0: by0, x1: bx0 + 14, y1: by0 + 14, xml: `<p:sp><p:nvSpPr><p:cNvPr id="${bid}" name="Open sub-diagram ${bid}"><a:hlinkClick r:id="${jump.get(s.id)}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
-				+ `<p:spPr>${xfrm(X(bx0), Y(by0), E(14), E(14))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXML('FFFFFF')}<a:ln w="${E(1.2)}">${fillXML(c)}</a:ln></p:spPr>`
+				+ `<p:spPr>${xfrm(X(bx0), Y(by0), E(14), E(14))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXML(hex(THEME.bg, 'FFFFFF'))}<a:ln w="${E(1.2)}">${fillXML(c)}</a:ln></p:spPr>`
 				+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="ctr"/>${run('+', 13, c, true)}</a:p></p:txBody></p:sp>`});
 		}
 		if (s.type === 'diamond' && s.showYN !== false) for (const k of ['Y', 'N']) {
@@ -361,6 +362,9 @@ function buildPPTX() {
 			let n = 2;
 			const linkTo = k => { const id = 'rId' + n++; links.push([id, `slide${k + 1}.xml`]); return id; };
 			for (const sh of doc.shapes) if (sh.sub && book.subs[sh.sub]) jump.set(sh.id, linkTo(slideOf.get([...e.t, sh.sub].join('/'))));
+			// An entry or exit point jumps back to the slide with its line.
+			const upSlide = e.t.length ? slideOf.get(e.t.slice(0, -1).join('/')) : null;
+			if (upSlide != null) for (const sh of doc.shapes) if (isGate(sh)) jump.set(sh.id, linkTo(upSlide));
 			const top = e.t.length ? TOP : 0;
 			let tree = '', next = 2;
 			const b = drawingBounds();
@@ -374,8 +378,8 @@ function buildPPTX() {
 				const path = ['Top', ...e.t.map(subName)].join('  ›  ');
 				const back = linkTo(slideOf.get(e.t.slice(0, -1).join('/')));
 				const up = e.t.length > 1 ? subName(e.t[e.t.length - 2]) : 'the top level';
-				tree += titleBox(next++, 380000, 200000, SLIDE_W - 2900000, 360000, path + (b ? '' : '   (empty)'), 1600, '334155', true, '')
-					+ titleBox(next++, SLIDE_W - 2500000, 200000, 2120000, 360000, '↑ Back to ' + up, 1200, '2563EB', false, back, 'r');
+				tree += titleBox(next++, 380000, 200000, SLIDE_W - 2900000, 360000, path + (b ? '' : '   (empty)'), 1600, THEME.text.slice(1).toUpperCase(), true, '')
+					+ titleBox(next++, SLIDE_W - 2500000, 200000, 2120000, 360000, '↑ Back to ' + up, 1200, THEME.lines[1].slice(1).toUpperCase(), false, back, 'r');
 			}
 			slides.push({tree, links});
 		});

@@ -20,8 +20,8 @@ when testing it there.
 
 | File         | What it is |
 |--------------|------------|
-| `index.html` | The page: header bar, board, side panel, and all the CSS. Dark or light follows the system; the drawing paper is always light so it matches the exported pictures. |
-| `app.js`     | All the behaviour (about 2300 lines, plain JavaScript, no modules). |
+| `index.html` | The page: header bar, board, side panel, and all the CSS. The app is light unless View → App → Dark is chosen; the drawing's paper and colours come from the diagram theme. |
+| `app.js`     | All the behaviour (about 2600 lines, plain JavaScript, no modules). |
 | `pptx.js`    | The PowerPoint export; loaded after `app.js` and uses its globals. |
 | `handoff.md` | This file. |
 | `README.md`  | Short public description for GitHub. |
@@ -49,6 +49,12 @@ when testing it there.
   letter goes to the corner the dragged one came from. A panel checkbox hides
   them. They are part of the SVG and PNG export.
 - **Colours:** 8 preset colour pairs, plus pickers for fill, border and text.
+- **Diagram themes:** Default (the original colours), Pastel, Ocean, Earth, Mono and
+  Midnight (dark paper). One theme per file, picked in the panel (nothing selected)
+  or View → Diagram theme. It sets the paper, the 8 colour pairs, the line colours,
+  the text colour and the label boxes, on screen and in SVG, PNG and PPTX.
+- **App theme:** View → App → Light (the default) or Dark, for the bars, panel and
+  menus. Kept in `shapeix.ui`.
 - **Connections:** drag a blue port (●) on a shape onto another shape.
   Dropping it on empty space shows a shape picker there (quick-add, below).
   - Routes: straight, right angles, or curved.
@@ -135,7 +141,7 @@ when testing it there.
 
 ```json
 {
-	"version": 2, "app": "ShapeIX", "title": "Example diagram",
+	"version": 2, "app": "ShapeIX", "title": "Example diagram", "theme": "ocean",
 	"shapes": [
 		{"id": "sa", "type": "round", "x": 0, "y": 0, "w": 180, "minH": 0,
 		 "header": "Customer", "items": ["Name", "Email"],
@@ -158,6 +164,10 @@ when testing it there.
   sub-diagrams side by side (each `{shapes, links}`, which may have `sub`s of
   their own); a shape with `"sub": "d1"` opens `subs.d1`. Version 1 files (no
   `subs`) load unchanged.
+- `theme` is `default`, `pastel`, `ocean`, `earth`, `mono` or `midnight`; it is
+  left out for `default`.
+- A sub-diagram's entry and exit points are shapes with `"type": "gate"`, `"ref"`
+  (the id of the line one level up) and `"dir"` (`in` or `out`); see Sub-diagrams.
 - `labelT` is where the label sits along its line (0 start .. 1 end); missing
   means the middle.
 
@@ -365,8 +375,31 @@ when testing it there.
     before children). A shape with a sub-diagram, and its ⊞, jump to that slide in
     a slide show; each sub-slide shows its path at the top and a "Back to ..."
     link. SVG and PNG export the diagram on screen.
-  - Not yet: lines that go into the parent shape do not show up inside its
-    sub-diagram (entry and exit points).
+  - **Entry and exit points** (`syncGates()`, `placeGate()`, `gateSide()`): every
+    line into or out of a shape that opens a sub-diagram has a dashed arrow-shaped
+    "gate" shape inside it (`type: 'gate'`, `ref` = the line's id, `dir` = `in` or
+    `out`), named "From X" / "To X" with the line's label as its item. Shapes inside
+    connect to it like to any shape. `syncGates()` runs on load (`clean()`) and at the
+    start of every `pushUndo()`, so it follows every change: a new line adds a gate on
+    the side facing the other shape (or the line's chosen side), a deleted or
+    reconnected line removes it with its inner lines, a renamed shape or label renames
+    it, a reversed line turns it from entry into exit. Gates can be moved but not
+    typed on, recoloured, copied or deleted (a message says so); double-click, Enter,
+    the panel button or the right-click menu show the line one level up
+    (`showGateLink()`). Copies of a shape keep their gates (`remapGates()` points them
+    at the copied lines). Move into a sub-diagram turns each line that crossed the
+    group into an outside line to the new shape plus a gate and an inner line to the
+    shape it was on. PPTX: gates are dashed custom shapes that jump back to the
+    parent slide. The `gate` type is in `TYPES` with `hidden: true`; `PICK()` lists
+    the types you can add.
+- **Themes** (`THEMES`, `useTheme()`, `setTheme()`, `themeCards()`): `book.theme`
+  picks one; `prepare()` calls `useTheme()`, which sets `THEME`, `COLORS` and
+  `LINE_COLORS`, so drawing and export always use the file's theme. `setTheme()` is
+  one undo step: shape and line colours that are one of the old theme's presets
+  become the same preset of the new one (pair i stays pair i, the text colour stays
+  the text colour); colours picked by hand stay. New diagrams keep the current theme.
+  The app theme is `ui.theme` and the class `dark` on `<html>` (set before the page
+  draws by a small script in `<head>`).
 - Selected lines are drawn above all other lines, so their rings, bend dots and
   end squares can always be grabbed where lines overlap.
 
@@ -404,8 +437,18 @@ when testing it there.
     across levels, copy/paste giving own copies, delete asking first, Move into a
     sub-diagram, save and load round trip, version 1 files
   - a selected line's handles are on top where lines overlap
+  - entry and exit points: made on the right sides when a sub-diagram is created,
+    renamed with the parent shape, removed with their inner lines when the line one
+    level up is deleted and back on undo, turned round with Reverse direction, kept
+    when deleting is tried, Move into a sub-diagram joining lines through them,
+    copies pointing at the copied lines, double-click going to the line, save and
+    load round trip, PPTX (dashed, jump back) checked in the file's XML only
+  - every diagram theme switched with the real mouse, undo back to the exact
+    original colours, SVG and PPTX backgrounds; the dark app theme from the View
+    menu, kept after reload
 - No console errors.
-- Not tested by hand: the Save and Open file dialogs, and real browser full
+- Not tested: the themed and gate PPTX opened in PowerPoint itself (only its XML
+  was checked); the Save and Open file dialogs, and real browser full
   screen with F11 (the app's own browser pane blocks both).
 - In the Claude app's browser pane the page sometimes opens at 20% zoom: the
   start-up Fit runs while the pane is in the background and reports no size.
@@ -425,8 +468,6 @@ when testing it there.
 
 ## Ideas for next steps
 
-- **Sub-diagram entry and exit points**: show the lines that go into and out of
-  a parent shape inside its sub-diagram, to connect to.
 - **Mermaid import and export**: paste flowchart text (`A --> B{Paid?}`) and get
   a laid-out diagram, or copy a diagram out as text.
 - **Auto-layout ("Tidy up")**: arrange a diagram top-to-bottom or
@@ -436,8 +477,7 @@ when testing it there.
 - **Several pages in one file**, with tabs (sub-diagrams cover part of this).
 - **Smart guides for equal gaps** between shapes, and guides while resizing.
 - **Lines keep apart along the whole route**, not only at their ends.
-- **Format painter** (copy one shape's style to others) and **style presets /
-  themes**, e.g. a dark diagram background.
+- **Format painter** (copy one shape's style to others), and themes of your own.
 - **More shapes**: start/end, person, cloud, document stack, icons.
 - **Find (Ctrl+F)** in shape text, and a **minimap** for large diagrams.
 - **Copy as image** to the clipboard; **PDF export and printing**.
