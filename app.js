@@ -32,40 +32,57 @@ const PICK = () => Object.entries(TYPES).filter(([, t]) => !t.hidden);   // the 
 const TIP = 16;                     // depth of an entry/exit point's arrow tip
 
 // Diagram themes. Each has 8 colour pairs for shapes (same meaning in every theme: neutral, blue,
-// green, yellow, orange, red, purple, dark), 8 line colours (the first is the default line),
-// the text colour, the paper on screen (board) and in exports (bg), the grid and the label box.
+// green, yellow, orange, red, purple, dark), 8 line colours (the first is the default line) and
+// the text colour. The paper under the drawing is not part of it: it follows the app theme (PAPERS).
 const pairs = list => list.map(([fill, stroke]) => ({fill, stroke}));
 const THEMES = {
-	default: {name: 'Default', board: '#f8fafc', bg: '#ffffff', grid: 'rgba(15, 23, 42, .07)', text: '#0f172a', label: '#ffffff',
+	default: {name: 'Default', text: '#0f172a',
 		colors: pairs([['#ffffff', '#475569'], ['#dbeafe', '#2563eb'], ['#dcfce7', '#16a34a'], ['#fef9c3', '#ca8a04'],
 			['#ffedd5', '#ea580c'], ['#fee2e2', '#dc2626'], ['#f3e8ff', '#9333ea'], ['#e2e8f0', '#334155']]),
 		lines: ['#475569', '#2563eb', '#16a34a', '#ca8a04', '#ea580c', '#dc2626', '#9333ea', '#0f172a']},
-	pastel: {name: 'Pastel', board: '#fffdf9', bg: '#fffdf9', grid: 'rgba(60, 40, 20, .06)', text: '#3f3a4a', label: '#fffdf9',
-		colors: pairs([['#ffffff', '#9a94a8'], ['#e0ecff', '#7aa2e3'], ['#dcf5e6', '#6bbf8e'], ['#fff4c9', '#d9b44a'],
-			['#ffe6d5', '#e8946a'], ['#ffe0e6', '#e07a8f'], ['#efe4ff', '#a98bdb'], ['#eceaf2', '#8a849a']]),
-		lines: ['#8a849a', '#7aa2e3', '#6bbf8e', '#d9b44a', '#e8946a', '#e07a8f', '#a98bdb', '#3f3a4a']},
-	ocean: {name: 'Ocean', board: '#f2f8fb', bg: '#f2f8fb', grid: 'rgba(8, 60, 90, .07)', text: '#0b2a3c', label: '#f2f8fb',
-		colors: pairs([['#ffffff', '#3d6b82'], ['#d6ecfa', '#0b6fa4'], ['#d2f3ef', '#0f8f83'], ['#e6f4d7', '#4d8f2a'],
-			['#fde8d0', '#c56b1c'], ['#fbdada', '#b93a3a'], ['#e4e2fb', '#5a4fc4'], ['#d5e3ea', '#1f4a60']]),
-		lines: ['#3d6b82', '#0b6fa4', '#0f8f83', '#4d8f2a', '#c56b1c', '#b93a3a', '#5a4fc4', '#0b2a3c']},
-	earth: {name: 'Earth', board: '#faf6ee', bg: '#faf6ee', grid: 'rgba(80, 50, 20, .07)', text: '#3b2a1a', label: '#faf6ee',
-		colors: pairs([['#fffdf8', '#7a6650'], ['#e3ebe0', '#5b7a52'], ['#efe9cf', '#8a7a2c'], ['#f7e3bd', '#b7832a'],
-			['#f6d9c6', '#b5562b'], ['#efd0c8', '#9c3b2e'], ['#e6dbe8', '#7a5480'], ['#e7ddd0', '#5a4634']]),
-		lines: ['#7a6650', '#5b7a52', '#8a7a2c', '#b7832a', '#b5562b', '#9c3b2e', '#7a5480', '#3b2a1a']},
-	mono: {name: 'Mono', board: '#ffffff', bg: '#ffffff', grid: 'rgba(0, 0, 0, .06)', text: '#111111', label: '#ffffff',
+	// Soft: candy fills with borders in a slightly deeper pastel of the same hue, plum text.
+	pastel: {name: 'Pastel', text: '#4c3b5e',
+		colors: pairs([['#fdf6fb', '#e3b8d4'], ['#d4e1ff', '#9fb6f5'], ['#c9f2df', '#82d4ae'], ['#fff0b3', '#f0cf6a'],
+			['#ffdcc2', '#f5ab7c'], ['#ffd3dc', '#f293a8'], ['#e6d9ff', '#b9a0f2'], ['#e4e1ec', '#a89fbd']]),
+		lines: ['#a89fbd', '#8fa6ec', '#6cc79d', '#e0b94a', '#ef9a66', '#ea7d96', '#a98be6', '#4c3b5e']},
+	// All blues, cyans and teals, deep navy text and lines.
+	ocean: {name: 'Ocean', text: '#082f49',
+		colors: pairs([['#f0f9ff', '#0e7490'], ['#bae6fd', '#0369a1'], ['#99f6e4', '#0f766e'], ['#a5f3fc', '#0891b2'],
+			['#c7d2fe', '#4338ca'], ['#7dd3fc', '#075985'], ['#a5b4fc', '#3730a3'], ['#cbd5e1', '#1e3a5f']]),
+		lines: ['#0e7490', '#0369a1', '#0f766e', '#0891b2', '#4338ca', '#075985', '#3730a3', '#082f49']},
+	// Warm, strong mid-tone fills: sand, sage, mustard, apricot, terracotta, clay, heather, taupe.
+	earth: {name: 'Earth', text: '#2b2118',
+		colors: pairs([['#f2e8cf', '#7a5c3e'], ['#a9c5a0', '#4f6f46'], ['#c8d5a0', '#66722f'], ['#e9c46a', '#a6802a'],
+			['#f4a261', '#b8622a'], ['#e07a5f', '#9c3d24'], ['#c3a6c9', '#6b5585'], ['#cbb89d', '#5c4a36']]),
+		lines: ['#7a5c3e', '#4f6f46', '#66722f', '#a6802a', '#b8622a', '#9c3d24', '#6b5585', '#2b2118']},
+	mono: {name: 'Mono', text: '#111111',
 		colors: pairs([['#ffffff', '#111111'], ['#fafafa', '#3f3f46'], ['#f4f4f5', '#18181b'], ['#e4e4e7', '#27272a'],
 			['#d4d4d8', '#3f3f46'], ['#ffffff', '#71717a'], ['#f4f4f5', '#52525b'], ['#e4e4e7', '#000000']]),
 		lines: ['#3f3f46', '#18181b', '#52525b', '#71717a', '#a1a1aa', '#000000', '#27272a', '#111111']},
-	midnight: {name: 'Midnight', board: '#0f172a', bg: '#0f172a', grid: 'rgba(255, 255, 255, .05)', text: '#e2e8f0', label: '#0f172a',
+	midnight: {name: 'Midnight', text: '#e2e8f0',
 		colors: pairs([['#1e293b', '#94a3b8'], ['#172554', '#60a5fa'], ['#052e16', '#4ade80'], ['#3a2f05', '#facc15'],
 			['#431407', '#fb923c'], ['#450a0a', '#f87171'], ['#2e1065', '#c084fc'], ['#334155', '#cbd5e1']]),
 		lines: ['#94a3b8', '#60a5fa', '#4ade80', '#facc15', '#fb923c', '#f87171', '#c084fc', '#e2e8f0']},
 };
-let THEME = THEMES.default, COLORS = THEME.colors, LINE_COLORS = THEME.lines;
+// The paper the drawing sits on, per app theme: on screen (board), in exports (bg), the grid, the
+// box behind line labels, and the ink used where a line or loose text would not show on it.
+const PAPERS = {
+	light: {board: '#f8fafc', bg: '#ffffff', grid: 'rgba(15, 23, 42, .07)', label: '#ffffff', ink: '#0f172a'},
+	dark: {board: '#1b2026', bg: '#1b2026', grid: 'rgba(255, 255, 255, .06)', label: '#1b2026', ink: '#e5e7eb'},
+};
+let THEME = THEMES.default, COLORS = THEME.colors, LINE_COLORS = THEME.lines, PAPER = PAPERS.light;
+// How far apart two colours are in brightness (WCAG contrast ratio, 1..21).
+const lum = c => { const v = String(c).replace('#', ''); if (!/^[0-9a-f]{6}$/i.test(v)) return null;
+	return [0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16) / 255).map(x => x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+		.reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], 0); };
+function contrast(a, b) { const A = lum(a), B = lum(b); return A === null || B === null ? 21 : (Math.max(A, B) + .05) / (Math.min(A, B) + .05); }
+// A colour drawn straight on the paper (a line, loose text): kept unless it would hardly show.
+const ink = c => contrast(c, PAPER.bg) < 3 ? PAPER.ink : c;
 // The theme of the book on screen; prepare() calls it, so it is always current when drawing.
 function useTheme() {
 	THEME = THEMES[book && book.theme] || THEMES.default;
 	COLORS = THEME.colors; LINE_COLORS = THEME.lines;
+	PAPER = PAPERS[ui.theme === 'dark' ? 'dark' : 'light'];
 }
 
 // ---------- state ----------
@@ -739,13 +756,13 @@ function badgeAt(s, L) {
 function subBadge(s, L, forExport) {
 	if (!s.sub) return '';
 	const [x, y] = badgeAt(s, L), st = esc(s.stroke && s.stroke !== 'none' ? s.stroke : THEME.lines[0]);
-	const icon = `<rect x="${r1(x)}" y="${r1(y)}" width="14" height="14" rx="3" fill="${THEME.bg}" stroke="${st}" stroke-width="1.2"/>`
+	const icon = `<rect x="${r1(x)}" y="${r1(y)}" width="14" height="14" rx="3" fill="${PAPER.bg}" stroke="${st}" stroke-width="1.2"/>`
 		+ `<path d="M${r1(x + 7)} ${r1(y + 3.5)} V${r1(y + 10.5)} M${r1(x + 3.5)} ${r1(y + 7)} H${r1(x + 10.5)}" stroke="${st}" stroke-width="1.5"/>`;
 	return forExport ? icon : `<g class="subopen" data-open="${s.id}"><title>Open the sub-diagram</title>${icon}</g>`;
 }
 
 function shapeText(s, L) {
-	const col = esc(s.color || '#0f172a');
+	const col = esc(s.type === 'text' ? ink(s.color || THEME.text) : s.color || THEME.text);
 	const left = s.align === 'left';
 	const x0 = s.x + (L.W - L.cw) / 2, xc = s.x + L.W / 2;
 	const tx = left ? x0 : xc, anchor = left ? 'start' : 'middle';
@@ -793,7 +810,7 @@ function ynPos(s, L, corner) {
 
 function ynSVG(s, L, forExport) {
 	if (s.type !== 'diamond' || s.showYN === false) return '';
-	const col = esc(s.color || '#0f172a');
+	const col = esc(ink(s.color || THEME.text));
 	const moving = drag && drag.kind === 'yn' && drag.id === s.id && drag.moved;
 	let h = '';
 	if (moving && !forExport) for (const c of CORNERS) {
@@ -828,7 +845,7 @@ function linkSVG(l, isSel, forExport) {
 	const g = linkGeom(l);
 	if (!g) return '';
 	if (!forExport && drag && drag.kind === 'reend' && drag.id === l.id && drag.moved) return '';   // drawn as a dashed line instead
-	const col = esc(l.color || '#475569');
+	const col = esc(ink(l.color || THEME.lines[0]));
 	let heads = '', d;
 	if (g.kind === 'curve' || g.kind === 'spline') {
 		// Curves: aim each head from the point one head-length back along the curve, and cut the
@@ -867,7 +884,7 @@ function linkSVG(l, isSel, forExport) {
 		const m = labelPoint(l, g), lines = String(l.label).split('\n');
 		const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
 		if (!forExport) h += `<g data-label="${l.id}" class="label">`;
-		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="${THEME.label}" opacity=".92"/>`;
+		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="${PAPER.label}" opacity=".92"/>`;
 		lines.forEach((t, i) => {
 			h += `<text x="${r1(m[0])}" y="${r1(m[1] - hh / 2 + 2 + i * 15 + 11.5)}" font-size="12" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
 		});
@@ -910,14 +927,14 @@ function render() {
 	world.setAttribute('transform', `translate(${r1(view.x)},${r1(view.y)}) scale(${view.z})`);
 	world.setAttribute('font-family', FONT);
 	const gs = GRID * 2 * view.z;
-	board.style.backgroundColor = THEME.board;
-	board.style.setProperty('--grid', THEME.grid);
+	board.style.backgroundColor = PAPER.board;
+	board.style.setProperty('--grid', PAPER.grid);
 	board.style.backgroundSize = `${gs}px ${gs}px`;
 	board.style.backgroundPosition = `${view.x}px ${view.y}px`;
 	$('#zoomPct').textContent = Math.round(view.z * 100) + '%';
 	board.classList.toggle('nogrid', !ui.grid);
 	const dirty = savedSnap !== snap();
-	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : (dirty ? 'kept in this browser' : '');
+	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : '';
 	$('#saveState').classList.toggle('dirty', dirty && !!fileHandle);
 	placeEditor();
 	renderCrumbs();
@@ -1262,7 +1279,7 @@ function exportSVG() {
 	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), false, true);
 	for (const l of doc.links) h += linkSVG(l, false, true);
 	return {b, text: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${r1(b.x)} ${r1(b.y)} ${r1(b.w)} ${r1(b.h)}" width="${Math.ceil(b.w)}" height="${Math.ceil(b.h)}" font-family='${FONT}'>`
-		+ `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="${THEME.bg}"/>${h}</svg>\n`};
+		+ `<rect x="${r1(b.x)}" y="${r1(b.y)}" width="${r1(b.w)}" height="${r1(b.h)}" fill="${PAPER.bg}"/>${h}</svg>\n`};
 }
 
 function downloadSVG() {
@@ -1836,40 +1853,50 @@ const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : 
 const sideOpts = cur => SIDE_NAMES.map(s => opt(s, cur || 'auto', s === 'auto' ? 'Best side' : s[0].toUpperCase() + s.slice(1))).join('');
 const same = (list, k) => list.every(o => o[k] === list[0][k]) ? list[0][k] : '';
 
-// One button per diagram theme: its paper with a few of its shape colours on it.
+// One button per diagram theme for the View menu: a few of its shape colours on the paper.
 function themeCards() {
 	const cur = book.theme || 'default';
-	return `<div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-act="theme" data-v="${k}" class="${k === cur ? 'on' : ''}" title="${t.name} theme">`
-		+ `<span class="tPaper" style="background:${t.board}">${[1, 2, 4, 6].map(i => `<i style="background:${t.colors[i].fill};border-color:${t.colors[i].stroke}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>`;
+	return `<div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-m="dtheme" data-v="${k}" class="${k === cur ? 'on' : ''}" title="${t.name} theme">`
+		+ `<span class="tPaper" style="background:${PAPER.board}">${[0, 1, 2, 4, 5].map(i => `<i style="background:${t.colors[i].fill};border-color:${t.colors[i].stroke}"></i>`).join('')}</span>${t.name}</button>`).join('')}</div>`;
 }
 
-// Switches the file to another theme. Colours taken from the old theme's presets become the same
-// presets of the new one (pair 3 stays pair 3, the theme's text colour stays its text colour);
-// colours picked by hand stay as they are. One undo step.
+// Switches the file to another theme and recolours everything in it, hand-picked colours too:
+// each shape takes the new theme's version of the old theme's colour pair nearest to its own
+// (pair 3 stays pair 3), its text the new text colour, each line the nearest line colour's
+// counterpart. Loose text (text-only shapes) is matched by its text colour. One undo step.
+const rgb = c => { const v = String(c || '').replace('#', ''); return /^[0-9a-f]{6}$/i.test(v) ? [0, 2, 4].map(i => parseInt(v.slice(i, i + 2), 16)) : null; };
+const dist = (a, b) => { const p = rgb(a), q = rgb(b); return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) : 1e9; };
+const nearest = (list, score) => list.reduce((best, x, i) => { const d = score(x); return d < best.d ? {i, d} : best; }, {i: 0, d: Infinity}).i;
 function setTheme(key) {
 	if (!THEMES[key] || (book.theme || 'default') === key) return;
 	const A = THEMES[book.theme] || THEMES.default, B = THEMES[key];
-	const low = v => String(v || '').toLowerCase();
 	change(() => {
 		for (const {dg} of allDiagrams()) {
 			for (const s of dg.shapes) {
-				let i = A.colors.findIndex(c => low(c.fill) === low(s.fill) && low(c.stroke) === low(s.stroke));
-				if (i >= 0) { s.fill = B.colors[i].fill; s.stroke = B.colors[i].stroke; }
-				else if (s.fill === 'none' || s.type === 'text') {
-					i = A.colors.findIndex(c => low(c.stroke) === low(s.stroke));
-					if (i >= 0) s.stroke = B.colors[i].stroke;
+				if (s.type === 'text') {
+					// Its colour is the text: the theme's text colour, or a pair's border colour.
+					const opts = [A.text, ...A.colors.map(c => c.stroke)], i = nearest(opts, c => dist(c, s.color));
+					s.color = i ? B.colors[i - 1].stroke : B.text;
+					s.stroke = i ? B.colors[i - 1].stroke : B.colors[0].stroke;
+					continue;
 				}
-				if (low(s.color) === low(A.text)) s.color = B.text;
+				const i = nearest(A.colors, c => (s.fill === 'none' ? 0 : dist(c.fill, s.fill)) + dist(c.stroke, s.stroke));
+				if (s.fill !== 'none') s.fill = B.colors[i].fill;
+				s.stroke = B.colors[i].stroke;
+				s.color = B.text;
 			}
-			for (const l of dg.links) {
-				const i = A.lines.findIndex(c => low(c) === low(l.color));
-				if (i >= 0) l.color = B.lines[i];
-			}
+			for (const l of dg.links) l.color = B.lines[nearest(A.lines, c => dist(c, l.color))];
 		}
 		book.theme = key;
 	});
 	renderPanel();
 	toast(`${B.name} theme`);
+}
+
+// A shape takes colour pair c: fill and border, or for text-only shapes the text colour.
+function paint(s, c) {
+	if (s.type === 'text') { s.color = c.stroke; s.stroke = c.stroke; return; }
+	s.fill = c.fill; s.stroke = c.stroke;
 }
 
 function swatches() {
@@ -1948,9 +1975,7 @@ function renderPanel() {
 	} else {
 		h += `<div class="sec"><h2>${trail.length ? 'Sub-diagram' : 'Diagram'}</h2>`
 			+ (trail.length ? `<div class="hint">Inside <b>${esc(subName(trail[trail.length - 1]))}</b>. <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back.</div><div class="row"><button data-act="up">↑ Back to ${esc(trail.length > 1 ? subName(trail[trail.length - 2]) : 'the top level')}</button></div>` : '')
-			+ `<div class="hint">${doc.shapes.filter(s => !isGate(s)).length} shapes, ${doc.links.length} connections${doc.shapes.some(isGate) ? `, ${doc.shapes.filter(isGate).length} entry and exit points` : ''}.</div>
-			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div>
-			<div class="f"><label>Theme (the whole file)</label>${themeCards()}</div></div>`;
+			+ `<div class="hint">${doc.shapes.filter(s => !isGate(s)).length} shapes, ${doc.links.length} connections${doc.shapes.some(isGate) ? `, ${doc.shapes.filter(isGate).length} entry and exit points` : ''}.</div></div>`;
 	}
 	h += `<div class="sec"><details id="howTo"${ui.help ? ' open' : ''}><summary>How to</summary><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
@@ -1958,7 +1983,7 @@ function renderPanel() {
 		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Drop it on empty space to pick a new shape there, already connected. Lines go around shapes; select one and drag its small rings to bend it, drag an end square onto another shape to reconnect it, or drag its label along it.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>→</kbd> (or another arrow) adds a connected shape on that side of the selected one.</li>
 		<li>A shape can hold a sub-diagram: right-click it and pick <b>Create sub-diagram</b>, or select several shapes and pick <b>Move into a sub-diagram</b>. Click the ⊞ on a shape to open it; <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back. Inside, each line into or out of that shape shows as a dashed entry or exit point to connect to; double-click one to see its line.</li>
-		<li>Pick a diagram theme here (with nothing selected) or in View, where the app itself can also go light or dark.</li>
+		<li>View has the diagram themes (they recolour the whole file) and the app's light or dark look.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it. Red guides show when it lines up with another shape; hold <kbd>Alt</kbd> to move freely.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands. The same commands are in the File, Edit and View menus.</li>
@@ -2007,7 +2032,6 @@ panel.addEventListener('focusin', e => { if (e.target.dataset.f && panelBefore =
 panel.addEventListener('focusout', e => { if (e.target.dataset.f) commitPanel(); });
 panel.addEventListener('input', e => applyField(e.target));
 panel.addEventListener('change', e => {
-	if (e.target.id === 'defStyle') { lastLinkStyle = e.target.value; return; }
 	applyField(e.target);
 	if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') { commitPanel(); renderPanel(); }
 });
@@ -2018,9 +2042,8 @@ panel.addEventListener('click', e => {
 	if (act === 'color') {
 		const c = COLORS[+b.dataset.c];
 		lastColor = +b.dataset.c;
-		change(() => notGates(selShapes()).forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
+		change(() => notGates(selShapes()).forEach(s => paint(s, c)));
 	}
-	if (act === 'theme') { setTheme(b.dataset.v); return; }
 	if (act === 'gateup') { showGateLink(selShapes()[0]); return; }
 	if (act === 'lcolor') change(() => selLinks().forEach(l => { l.color = b.dataset.c; }));
 	if (act === 'del') deleteSelected();
@@ -2198,7 +2221,7 @@ function menuClick(e) {
 	if (m === 'color') {
 		const c = COLORS[+v];
 		lastColor = +v;
-		change(() => list.forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
+		change(() => list.forEach(s => paint(s, c)));
 	}
 	if (m === 'align' || m === 'bullets') change(() => list.forEach(s => { s[m] = v; }));
 	if (m === 'divider') { const all = list.every(s => s.divider); change(() => list.forEach(s => { s.divider = !all; })); }
@@ -2366,7 +2389,7 @@ const MENUS = {
 		+ mItem('zin', 'Zoom in') + mItem('zout', 'Zoom out') + mItem('fit', 'Fit the drawing') + '<div class="mSep"></div>'
 		+ mTick('full', 'Full screen', fullMode, 'F11') + '<div class="mSep"></div>'
 		+ '<div class="mLabel">App</div>' + mPick('apptheme', 'light', 'Light', ui.theme !== 'dark') + mPick('apptheme', 'dark', 'Dark', ui.theme === 'dark')
-		+ '<div class="mLabel">Diagram theme</div>' + Object.entries(THEMES).map(([k, t]) => mPick('dtheme', k, t.name, (book.theme || 'default') === k)).join(''),
+		+ '<div class="mLabel">Diagram theme</div>' + themeCards(),
 };
 let menuOf = null;   // the menu-bar button whose menu is open
 function openBarMenu(btn) {
@@ -2520,14 +2543,14 @@ function placeEditor() {
 		x = o.x + (L.W - L.cw) / 2; y = L.top;
 		el.style.width = Math.max(30, L.cw) + 'px';
 		el.style.textAlign = o.align === 'left' ? 'left' : 'center';
-		el.style.color = o.color || THEME.text;
+		el.style.color = o.type === 'text' ? ink(o.color || THEME.text) : o.color || THEME.text;
 	} else {
 		const g = linkGeom(o);
 		if (!g) return;
 		[x, y] = labelPoint(o, g);
 		extra = ' translate(-50%, -50%)';
-		el.style.color = o.color || THEME.lines[0];
-		el.style.background = THEME.label;
+		el.style.color = ink(o.color || THEME.lines[0]);
+		el.style.background = PAPER.label;
 	}
 	el.style.transform = `translate(${r1(view.x)}px, ${r1(view.y)}px) scale(${view.z}) translate(${r1(x)}px, ${r1(y)}px)${extra}`;
 }

@@ -76,7 +76,7 @@ function pptxParts(slides, title) {
 		+ `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>`
 		+ `<p:txStyles><p:titleStyle>${lvl(4400)}</p:titleStyle><p:bodyStyle>${lvl(1800)}</p:bodyStyle><p:otherStyle>${lvl(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`;
 	const layout = XML + `<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
-	const bg = `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${THEME.bg.slice(1).toUpperCase()}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
+	const bg = `<p:bg><p:bgPr><a:solidFill><a:srgbClr val="${PAPER.bg.slice(1).toUpperCase()}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>`;
 	const slideXMLs = slides.map(sl => XML + `<p:sld ${NS}><p:cSld>${bg}<p:spTree>${EMPTY_TREE}${sl.tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
 	const pres = XML + `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`
 		+ `<p:sldIdLst>${slides.map((sl, i) => `<p:sldId id="${256 + i}" r:id="rIdS${i + 1}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${SLIDE_W}" cy="${SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
@@ -140,7 +140,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		const id = nextId++;
 		return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name} ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`
 			+ `<p:spPr>${xfrm(X(cx - w / 2), Y(cy - h / 2), E(w), E(h))}<a:prstGeom prst="${bg ? 'roundRect' : 'rect'}"><a:avLst/></a:prstGeom>`
-			+ `${bg ? fillXML(hex(THEME.label, 'FFFFFF'), 92000) : '<a:noFill/>'}<a:ln><a:noFill/></a:ln></p:spPr>`
+			+ `${bg ? fillXML(hex(PAPER.label, 'FFFFFF'), 92000) : '<a:noFill/>'}<a:ln><a:noFill/></a:ln></p:spPr>`
 			+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>`
 			+ lines.map(t => `<a:p><a:pPr algn="ctr">${spacing(px * 1.25)}</a:pPr>${run(t, px, col, bold)}</a:p>`).join('')
 			+ `</p:txBody></p:sp>`;
@@ -150,7 +150,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 	for (const s of doc.shapes) {
 		const L = LAY.get(s.id), W = L.W, H = L.H, id = nextId++;
 		shapeIds.set(s.id, id);
-		const w = E(W), h = E(H), col = hex(s.color, '0F172A');
+		const w = E(W), h = E(H), col = hex(s.type === 'text' ? ink(s.color || THEME.text) : s.color, '0F172A'), yn = hex(ink(s.color || THEME.text), '0F172A');
 		let geom;
 		if (s.type === 'round') geom = `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${Math.round(12 / Math.min(W, H) * 100000)}"/></a:avLst></a:prstGeom>`;
 		else if (PRESET[s.type]) geom = `<a:prstGeom prst="${PRESET[s.type]}"><a:avLst/></a:prstGeom>`;
@@ -197,12 +197,12 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		if (s.sub && jump.has(s.id)) {
 			const [bx0, by0] = badgeAt(s, L), bid = nextId++, c = hex(s.stroke, '475569');
 			extras.push({x0: bx0, y0: by0, x1: bx0 + 14, y1: by0 + 14, xml: `<p:sp><p:nvSpPr><p:cNvPr id="${bid}" name="Open sub-diagram ${bid}"><a:hlinkClick r:id="${jump.get(s.id)}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
-				+ `<p:spPr>${xfrm(X(bx0), Y(by0), E(14), E(14))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXML(hex(THEME.bg, 'FFFFFF'))}<a:ln w="${E(1.2)}">${fillXML(c)}</a:ln></p:spPr>`
+				+ `<p:spPr>${xfrm(X(bx0), Y(by0), E(14), E(14))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXML(hex(PAPER.bg, 'FFFFFF'))}<a:ln w="${E(1.2)}">${fillXML(c)}</a:ln></p:spPr>`
 				+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="ctr"/>${run('+', 13, c, true)}</a:p></p:txBody></p:sp>`});
 		}
 		if (s.type === 'diamond' && s.showYN !== false) for (const k of ['Y', 'N']) {
 			const p = ynPos(s, L, s.yn[k]);
-			extras.push({x0: p[0] - 10, y0: p[1] - 10, x1: p[0] + 10, y1: p[1] + 10, xml: textBox(k, p[0], p[1], 20, 20, [k], 13, col, true, false)});
+			extras.push({x0: p[0] - 10, y0: p[1] - 10, x1: p[0] + 10, y1: p[1] + 10, xml: textBox(k, p[0], p[1], 20, 20, [k], 13, yn, true, false)});
 		}
 		if (!extras.length) { tree += main; continue; }
 		let gx0 = s.x, gy0 = s.y, gx1 = s.x + W, gy1 = s.y + H;
@@ -228,12 +228,12 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 			+ `<a:stCxn id="${shapeIds.get(a.id)}" idx="${siteOf(a.type, c.sideA)}"/><a:endCxn id="${shapeIds.get(b.id)}" idx="${siteOf(b.type, c.sideB)}"/></p:cNvCxnSpPr><p:nvPr/></p:nvCxnSpPr>`
 			+ `<p:spPr><a:xfrm${flips}><a:off x="${Math.round(ox + (c.x - bx * EMU_PX * sc))}" y="${Math.round(oy + (c.y - by * EMU_PX * sc))}"/><a:ext cx="${Math.round(c.w)}" cy="${Math.round(c.h)}"/></a:xfrm>`
 			+ `<a:prstGeom prst="${c.prst}"><a:avLst>${av}</a:avLst></a:prstGeom>`
-			+ `<a:ln w="${E(+l.width || 1.6)}">${fillXML(hex(l.color, '475569'))}${l.dashed ? '<a:prstDash val="dash"/>' : ''}<a:round/>`
+			+ `<a:ln w="${E(+l.width || 1.6)}">${fillXML(hex(ink(l.color), '475569'))}${l.dashed ? '<a:prstDash val="dash"/>' : ''}<a:round/>`
 			+ end(l.start) + end(l.end).replace('headEnd', 'tailEnd') + `</a:ln></p:spPr></p:cxnSp>`;
 		if (l.label) {
 			const g = linkGeom(l), m = labelPoint(l, g), lines = String(l.label).split('\n');
 			const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
-			tree += textBox('Label', m[0], m[1], w, hh, lines, 12, hex(l.color, '475569'), false, true);
+			tree += textBox('Label', m[0], m[1], w, hh, lines, 12, hex(ink(l.color), '475569'), false, true);
 		}
 	}
 	return {tree, nextId};
@@ -378,8 +378,8 @@ function buildPPTX() {
 				const path = ['Top', ...e.t.map(subName)].join('  ›  ');
 				const back = linkTo(slideOf.get(e.t.slice(0, -1).join('/')));
 				const up = e.t.length > 1 ? subName(e.t[e.t.length - 2]) : 'the top level';
-				tree += titleBox(next++, 380000, 200000, SLIDE_W - 2900000, 360000, path + (b ? '' : '   (empty)'), 1600, THEME.text.slice(1).toUpperCase(), true, '')
-					+ titleBox(next++, SLIDE_W - 2500000, 200000, 2120000, 360000, '↑ Back to ' + up, 1200, THEME.lines[1].slice(1).toUpperCase(), false, back, 'r');
+				tree += titleBox(next++, 380000, 200000, SLIDE_W - 2900000, 360000, path + (b ? '' : '   (empty)'), 1600, PAPER.ink.slice(1).toUpperCase(), true, '')
+					+ titleBox(next++, SLIDE_W - 2500000, 200000, 2120000, 360000, '↑ Back to ' + up, 1200, ink(THEME.lines[1]).slice(1).toUpperCase(), false, back, 'r');
 			}
 			slides.push({tree, links});
 		});

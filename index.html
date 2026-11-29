@@ -50,7 +50,10 @@ header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padd
 .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
 .grow { flex: 1; }
 #saveState { font-size: 12px; color: var(--muted); }
-.crumbs { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.crumbs { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--line);
+  flex: 1 1 0; min-width: 80px; overflow: hidden; white-space: nowrap; }
+.crumbs > * { flex: none; }
+.crumbs b { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .crumbs button { background: transparent; border-color: transparent; padding: 3px 7px; color: var(--accent); }
 .crumbs button:hover { border-color: var(--line-2); background: var(--panel-2); }
 .crumbs b { color: var(--text); padding: 0 4px; }
@@ -126,6 +129,9 @@ aside { border-left: 1px solid var(--line); background: var(--panel); overflow: 
 .themes button { display: grid; gap: 4px; padding: 5px; font-size: 12px; text-align: center; }
 .themes .tPaper { display: flex; gap: 3px; justify-content: center; padding: 6px 4px; border-radius: 5px; border: 1px solid var(--line); }
 .themes .tPaper i { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid; }
+.ctxMenu .themes { grid-template-columns: repeat(2, 1fr); padding: 2px 4px 0; }
+.ctxMenu .themes button { border-color: var(--line-2); }
+.ctxMenu .themes button.on { border-color: var(--accent); }
 .check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
 .hint { color: var(--muted); font-size: 12.5px; }
 .hint kbd { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 4px; font: 11px ui-monospace, monospace; }
@@ -177,10 +183,10 @@ body.dropping #dropCover { display: grid; }
   <nav class="menubar" id="menubar"><button data-menu="file">File</button><button data-menu="edit">Edit</button><button data-menu="view">View</button></nav>
   <span class="sep"></span>
   <input id="title" type="text" title="Diagram name (also the file name)">
-  <nav id="crumbs" class="crumbs" hidden></nav>
   <span id="saveState"></span>
   <span class="sep"></span>
   <div class="shapes" id="shapeBar"></div>
+  <nav id="crumbs" class="crumbs" hidden></nav>
 </header>
 <div class="layout">
   <div id="board">

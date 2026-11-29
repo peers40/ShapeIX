@@ -20,7 +20,7 @@ when testing it there.
 
 | File         | What it is |
 |--------------|------------|
-| `index.html` | The page: header bar, board, side panel, and all the CSS. The app is light unless View → App → Dark is chosen; the drawing's paper and colours come from the diagram theme. |
+| `index.html` | The page: header bar, board, side panel, and all the CSS. The app is light unless View → App → Dark is chosen; that also picks the drawing's paper. |
 | `app.js`     | All the behaviour (about 2600 lines, plain JavaScript, no modules). |
 | `pptx.js`    | The PowerPoint export; loaded after `app.js` and uses its globals. |
 | `handoff.md` | This file. |
@@ -49,12 +49,15 @@ when testing it there.
   letter goes to the corner the dragged one came from. A panel checkbox hides
   them. They are part of the SVG and PNG export.
 - **Colours:** 8 preset colour pairs, plus pickers for fill, border and text.
-- **Diagram themes:** Default (the original colours), Pastel, Ocean, Earth, Mono and
-  Midnight (dark paper). One theme per file, picked in the panel (nothing selected)
-  or View → Diagram theme. It sets the paper, the 8 colour pairs, the line colours,
-  the text colour and the label boxes, on screen and in SVG, PNG and PPTX.
-- **App theme:** View → App → Light (the default) or Dark, for the bars, panel and
-  menus. Kept in `shapeix.ui`.
+- **Colour swatches on a text-only shape** set its text colour.
+- **Diagram themes:** Default (the original colours), Pastel (soft fills, soft
+  borders), Ocean (all blues and teals), Earth (strong warm fills), Mono and Midnight
+  (dark fills, light text). One theme per file, picked from the pictures in View →
+  Diagram theme. It sets the 8 colour pairs, the line colours and the text colour.
+  Switching recolours everything in the file, hand-picked colours too.
+- **App theme:** View → App → Light (the default) or Dark, for the bars, panel,
+  menus and the paper under the drawing. Kept in `shapeix.ui`. Exports use the same
+  paper (white in light, dark grey in dark).
 - **Connections:** drag a blue port (●) on a shape onto another shape.
   Dropping it on empty space shows a shape picker there (quick-add, below).
   - Routes: straight, right angles, or curved.
@@ -319,7 +322,8 @@ when testing it there.
   (`showMenu()`, `menuClick()`); while one is open, pointing at another title
   opens that one. The top bar keeps only the name, the diagram title, the save
   state and the shape buttons. How to folds open and shut (a `<details>`); its
-  state, the grid and snap are kept in `shapeix.ui`.
+  state, the grid and snap are kept in `shapeix.ui`. The save state next to the
+  title only shows once the diagram is in a file (saved or not saved).
 - **Smart guides** (`smartGuides()`): while shapes are dragged, their left,
   centre or right (top, middle, bottom) snaps to another shape's within 6 screen
   px and a red guide line is drawn across the shapes involved; on that axis the
@@ -368,7 +372,7 @@ when testing it there.
     right-click menu (Open / Create / Remove sub-diagram; with several shapes
     selected, Move into a sub-diagram, which puts them and the lines between them
     in a new sub-diagram behind one new shape that takes over the outside lines).
-    Back: the path in the top bar (`renderCrumbs()`), Alt+Left/Up, Backspace
+    Back: the path in the top bar, right of the shape buttons (`renderCrumbs()`), Alt+Left/Up, Backspace
     with nothing selected, or the button in the panel.
   - Deleting a shape whose sub-diagram has shapes asks first.
   - PPTX: one slide per diagram (top level first, then each sub-diagram, parents
@@ -392,14 +396,21 @@ when testing it there.
     shape it was on. PPTX: gates are dashed custom shapes that jump back to the
     parent slide. The `gate` type is in `TYPES` with `hidden: true`; `PICK()` lists
     the types you can add.
-- **Themes** (`THEMES`, `useTheme()`, `setTheme()`, `themeCards()`): `book.theme`
-  picks one; `prepare()` calls `useTheme()`, which sets `THEME`, `COLORS` and
-  `LINE_COLORS`, so drawing and export always use the file's theme. `setTheme()` is
-  one undo step: shape and line colours that are one of the old theme's presets
-  become the same preset of the new one (pair i stays pair i, the text colour stays
-  the text colour); colours picked by hand stay. New diagrams keep the current theme.
-  The app theme is `ui.theme` and the class `dark` on `<html>` (set before the page
-  draws by a small script in `<head>`).
+- **Themes** (`THEMES`, `PAPERS`, `useTheme()`, `setTheme()`, `themeCards()`, `ink()`):
+  `book.theme` picks the diagram theme; `ui.theme` (light or dark) picks the app look
+  and the paper (`PAPERS`: board, export background, grid, label box, ink).
+  `prepare()` calls `useTheme()`, which sets `THEME`, `COLORS`, `LINE_COLORS` and
+  `PAPER`, so drawing and export always match the screen. `setTheme()` is one undo
+  step and recolours every shape and line in every diagram: each takes the new
+  theme's counterpart of the old theme's nearest colour (`nearest()`, RGB distance),
+  shape text the new text colour; text-only shapes are matched by their text colour.
+  `paint()` applies a swatch (text-only shapes: the text colour). `ink()` swaps a
+  colour drawn straight on the paper (lines, labels, loose text, a diamond's Y and N)
+  for the paper's ink when its contrast is under 3, so nothing vanishes on dark or
+  light paper; the stored colours stay. New diagrams keep the current theme. The
+  class `dark` on `<html>` is set before the page draws by a small script in `<head>`.
+  The panel has no theme picker and no "New connections are drawn" choice any more:
+  new lines take the route style last used.
 - Selected lines are drawn above all other lines, so their rings, bend dots and
   end squares can always be grabbed where lines overlap.
 
@@ -443,9 +454,9 @@ when testing it there.
     when deleting is tried, Move into a sub-diagram joining lines through them,
     copies pointing at the copied lines, double-click going to the line, save and
     load round trip, PPTX (dashed, jump back) checked in the file's XML only
-  - every diagram theme switched with the real mouse, undo back to the exact
-    original colours, SVG and PPTX backgrounds; the dark app theme from the View
-    menu, kept after reload
+  - every diagram theme switched from the View menu's pictures, hand-picked
+    colours recoloured too, undo; text-only shape swatches; the dark app theme with
+    its paper on screen and in SVG and PPTX, kept after reload
 - No console errors.
 - Not tested: the themed and gate PPTX opened in PowerPoint itself (only its XML
   was checked); the Save and Open file dialogs, and real browser full
