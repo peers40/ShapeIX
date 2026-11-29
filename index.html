@@ -39,6 +39,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
 
 header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { font-weight: 700; font-size: 16px; }
+.menubar { display: flex; gap: 2px; }
+.menubar button { background: transparent; border-color: transparent; padding: 5px 10px; }
+.menubar button:hover, .menubar button.open { background: var(--panel-2); border-color: var(--line-2); }
+.menubar button.open { color: var(--accent); }
 #title { width: 220px; background: transparent; border-color: transparent; font-weight: 600; }
 #title:hover, #title:focus { border-color: var(--line-2); background: var(--panel-2); }
 .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
@@ -73,6 +77,8 @@ body.fs .layout { grid-template-columns: minmax(0, 1fr); }
 #canvas .endh { fill: #fff; stroke: #2563eb; stroke-width: 1.8; cursor: crosshair; }
 #canvas .endh:hover { fill: #2563eb; }
 #canvas .yn { cursor: grab; }
+#canvas .label { cursor: move; }
+#canvas .label:hover rect { stroke: #2563eb; stroke-width: 1; }
 #canvas .yn:hover circle { fill: rgba(37, 99, 235, .12); }
 #editor { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 5; min-width: 16px; min-height: 18px;
   font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; white-space: pre-wrap; overflow-wrap: break-word;
@@ -156,27 +162,12 @@ body.dropping #dropCover { display: grid; }
 <body>
 <header class="top">
   <span class="brand">✏️ ShapeIX</span>
+  <nav class="menubar" id="menubar"><button data-menu="file">File</button><button data-menu="edit">Edit</button><button data-menu="view">View</button></nav>
+  <span class="sep"></span>
   <input id="title" type="text" title="Diagram name (also the file name)">
   <span id="saveState"></span>
   <span class="sep"></span>
-  <button id="newBtn" title="Start an empty diagram">New</button>
-  <button id="openBtn" title="Open a diagram file (Ctrl+O), or drop one on the page">Open</button>
-  <button id="saveBtn" class="primary" title="Save to a file (Ctrl+S)">Save</button>
-  <button id="saveAsBtn" title="Save to a new file">Save as</button>
-  <button id="svgBtn" title="Download the drawing as an SVG picture">SVG</button>
-  <button id="pngBtn" title="Download the drawing as a PNG picture">PNG</button>
-  <button id="pptxBtn" title="Download as a PowerPoint slide with editable shapes and attached connectors">PPTX</button>
-  <span class="sep"></span>
-  <button id="snapBtn" title="Snap shapes to the grid while moving">Snap to grid</button>
-  <button id="gridBtn" title="Show or hide the grid on the drawing">Hide grid</button>
-  <span class="sep"></span>
   <div class="shapes" id="shapeBar"></div>
-  <span class="sep"></span>
-  <button id="undoBtn" title="Ctrl+Z">Undo</button>
-  <button id="redoBtn" title="Ctrl+Y">Redo</button>
-  <span class="grow"></span>
-  <button id="fullBtn" title="Show only the drawing (F11); Esc or F11 to come back">Full screen</button>
-  <button id="panelBtn" title="Show or hide the side panel (Ctrl+\)">Panel</button>
 </header>
 <div class="layout">
   <div id="board">

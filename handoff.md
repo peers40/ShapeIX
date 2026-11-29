@@ -281,10 +281,36 @@ when testing it there.
     and point each connector is attached to, exporting the slide as PNG, then
     moving every shape and exporting again.
 
-- **Top bar**: Snap to grid and Show/Hide grid sit after the export buttons;
-  Full screen sits next to Panel. The hint line at the bottom of the board is
-  gone (the How to section covers it). How to folds open and shut (a
-  `<details>`); its state, the grid and snap are kept in `shapeix.ui`.
+- **Menu bar** (`#menubar`, `MENUS`, `openBarMenu()`): File (New, Open, Save,
+  Save as, export SVG/PNG/PPTX), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate,
+  Delete, Select all) and View (Snap to grid, Show grid, Panel, panel side, zoom
+  in/out, Fit, Full screen). Same look and code as the right-click menus
+  (`showMenu()`, `menuClick()`); while one is open, pointing at another title
+  opens that one. The top bar keeps only the name, the diagram title, the save
+  state and the shape buttons. How to folds open and shut (a `<details>`); its
+  state, the grid and snap are kept in `shapeix.ui`.
+- **Smart guides** (`smartGuides()`): while shapes are dragged, their left,
+  centre or right (top, middle, bottom) snaps to another shape's within 6 screen
+  px and a red guide line is drawn across the shapes involved; on that axis the
+  grid gives way. Alt moves freely (no guides, no grid).
+- **Quick-add** (`quickAdd()`, `placeConnected()`): dropping a line from a blue
+  dot on empty space shows a shape picker there; the chosen shape is placed with
+  its facing side at the drop point, connected (sides fixed), and typing starts.
+  Ctrl+arrow adds a shape of the same type on that side of the selected shape, in
+  the nearest free spot (straight out, then shifted sideways, then further out).
+  One undo step each.
+- **Lines keep apart** (`rawRoute()`, `spreadEnds()`, `spreadRoute()`): before
+  drawing, every right-angle route (elbow lines, and curves without bend points)
+  is worked out once per render; line ends that share a side of a shape are
+  spread along it (up to 24 px apart, within 35-80% of the side depending on the
+  shape), ordered by where the lines go so they do not cross. The first and last
+  legs move with the ends; a straight two-point route gets a jog. Straight lines
+  and curves through bend points are not spread. The PPTX export still attaches
+  to the side's middle (PowerPoint has one connection point per side).
+- **Movable labels** (`labelT` on a link: 0 start .. 1 end; unset = middle):
+  drag a label along its line (`nearestT()`, `labelPoint()`, `pathSamples()`);
+  it keeps its relative place when shapes move. The line menu has "Label back
+  to the middle". The PPTX export puts the label box at the same spot.
 - **Right-click on empty space** (`openCanvasMenu()`): New, Open, Save, Save as,
   export SVG/PNG/PPTX, Snap to grid, Show grid, Full screen, Undo, Redo (greyed
   out when there is nothing to undo or redo).
@@ -321,11 +347,13 @@ when testing it there.
 - No console errors.
 - Not tested by hand: the Save and Open file dialogs. They use the same code as
   another editor where they work.
-- The folder is a git repository (branch `main`, no remote).
+- The folder is a git repository (branch `main`), pushed to github.com/peers40/ShapeIX.
 
 ## Known limits
 
-- Lines don't avoid each other, so two automatic lines can share a stretch.
+- Lines don't avoid each other in the middle of their route (only their ends
+  are spread), so two automatic lines can still share a stretch.
+- Smart guides line up edges and centres, not equal gaps between shapes.
 - Routes keep 18 px from shapes; between two shapes closer than that, a line
   goes around the outside.
 - While typing on a shape, the editor shows plain lines: no bullets, and no
@@ -334,10 +362,24 @@ when testing it there.
 
 ## Ideas for next steps
 
-- Lines that keep apart (two lines on the same side of a shape share its
-  middle point now).
+- **Sub-diagrams** (being considered): open a shape to see the diagram under
+  it, several levels deep, all in one file; the PPTX export makes one slide per
+  diagram. See the advice given in the conversation of 2026-11-29.
+- **Mermaid import and export**: paste flowchart text (`A --> B{Paid?}`) and get
+  a laid-out diagram, or copy a diagram out as text.
+- **Auto-layout ("Tidy up")**: arrange a diagram top-to-bottom or
+  left-to-right with short lines.
+- **Swimlanes and containers**: labelled lanes or boxes that shapes sit in and
+  move with.
+- **Several pages in one file**, with tabs (overlaps with sub-diagrams).
+- **Smart guides for equal gaps** between shapes, and guides while resizing.
+- **Lines keep apart along the whole route**, not only at their ends.
+- **Format painter** (copy one shape's style to others) and **style presets /
+  themes**, e.g. a dark diagram background.
+- **More shapes**: start/end, person, cloud, document stack, icons.
+- **Find (Ctrl+F)** in shape text, and a **minimap** for large diagrams.
+- **Copy as image** to the clipboard; **PDF export and printing**.
+- **Visio export** (.vsdx, written by hand like the PPTX; needs Visio to test).
+- **Recent files and crash recovery**.
 - Bold or coloured single items, and a header icon or emoji.
-- Groups or frames (a big labelled box that moves what is inside it).
-- Several pages in one file; a list of recently opened files.
-- Import from simple text (e.g. `Customer -> Order: places`).
 - Touch support for tablets (the gestures already use pointer events).

@@ -47,6 +47,8 @@ let panelBefore = null;         // snapshot taken when a panel field got focus
 let clipboard = null;
 let LAY = new Map();            // id -> layout of the last render
 let GEOM = new Map();           // link id -> geometry of the last render
+let ROUTES = new Map();         // link id -> right-angle route before spreading (this render)
+let SPREAD = new Map();         // 'linkId:from' / 'linkId:to' -> how far that end moves along its side
 let editing = null;             // inline text editor: {kind, id, el, before}
 const UI_STORE = 'shapeix.ui';
 const ui = Object.assign({panel: true, side: 'right', grid: true, snap: true, help: true}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
@@ -168,9 +170,10 @@ function outline(s, L) {
 	}
 }
 
-// Where a ray from the shape's centre in direction (dx, dy) leaves its outline.
-function rayHit(s, L, dx, dy) {
-	const cx = s.x + L.W / 2, cy = s.y + L.H / 2, pts = outline(s, L);
+// Where a ray from the shape's centre (or from point `from` inside it) in direction (dx, dy)
+// leaves its outline.
+function rayHit(s, L, dx, dy, from) {
+	const cx = from ? from[0] : s.x + L.W / 2, cy = from ? from[1] : s.y + L.H / 2, pts = outline(s, L);
 	let best = null;
 	for (let i = 0; i < pts.length; i++) {
 		const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % pts.length];
@@ -369,6 +372,81 @@ function linkGeom(l) {
 	return GEOM.get(l.id);
 }
 
+// ---------- lines keep apart ----------
+// The right-angle route of a line before its ends are spread (elbow lines, and curves without bend
+// points, which follow such a route); null for the others. Kept for the length of one render.
+function rawRoute(l) {
+	if (ROUTES.has(l.id)) return ROUTES.get(l.id);
+	let r = null;
+	const a = byId(l.from), b = byId(l.to), bends = l.pts || [];
+	if (a && b && a !== b && l.style !== 'straight' && !(l.style === 'curve' && bends.length)) {
+		const LA = LAY.get(a.id), LB = LAY.get(b.id), ka = sideOf(l.fromSide), kb = sideOf(l.toSide);
+		if (bends.length) r = elbowThrough(a, LA, b, LB, bends, ka, kb);
+		else r = {pts: autoRoute(a, LA, b, LB, ka, kb) || simpleElbow(a, LA, b, LB, ka, kb), legs: null};
+	}
+	ROUTES.set(l.id, r);
+	return r;
+}
+
+// The side (index into DIRS) a route leaves its first point by, going towards q.
+const legSide = (p, q) => Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) ? (q[0] >= p[0] ? 0 : 2) : (q[1] >= p[1] ? 1 : 3);
+// How much of a side line ends may spread over, by shape and side (k: 0 right, 1 bottom, 2 left, 3 top).
+function spreadSpan(s, L, k) {
+	const along = k % 2 ? L.W : L.H;
+	const f = {diamond: .35, ellipse: .5, circle: .5, hexagon: k % 2 ? .6 : .25, parallelogram: .6}[s.type] || .8;
+	return along * f;
+}
+
+// Several line ends on one side of a shape share its middle; spread them along the side instead,
+// in the order of where the lines go, so they do not cross or run on top of each other.
+function spreadEnds() {
+	const groups = new Map(), out = new Map();
+	for (const l of doc.links) {
+		const r = rawRoute(l);
+		if (!r || r.pts.length < 2) continue;
+		const P = r.pts, n = P.length;
+		const ends = [[l.from, legSide(P[0], P[1]), 'from', P[Math.min(2, n - 1)]], [l.to, legSide(P[n - 1], P[n - 2]), 'to', P[Math.max(n - 3, 0)]]];
+		for (const [id, k, which, far] of ends) {
+			const key = id + '|' + k;
+			if (!groups.has(key)) groups.set(key, []);
+			groups.get(key).push({key: l.id + ':' + which, by: k % 2 ? far[0] : far[1]});
+		}
+	}
+	for (const [key, list] of groups) {
+		if (list.length < 2) continue;
+		const [id, k] = key.split('|'), s = byId(id), L = LAY.get(id);
+		if (!s || !L) continue;
+		list.sort((p, q) => p.by - q.by);
+		const step = Math.min(24, spreadSpan(s, L, +k) / (list.length - 1));
+		list.forEach((e, i) => out.set(e.key, (i - (list.length - 1) / 2) * step));
+	}
+	return out;
+}
+
+// Move a route's ends along their sides by the spread amounts. The first and last legs move with
+// them so the route stays square; a straight two-point route gets a jog in the middle.
+function spreadRoute(l, route, a, LA, b, LB, mayJog) {
+	let r = route.map(p => p.slice());
+	const oa = SPREAD.get(l.id + ':from') || 0, ob = SPREAD.get(l.id + ':to') || 0;
+	if (!oa && !ob || r.length < 2) return r;
+	if (r.length === 2) {
+		if (!mayJog) return r;
+		const m = mid2(r[0], r[1]);
+		r = [r[0], m.slice(), m.slice(), r[1]];
+	}
+	const n = r.length;
+	const move = (i, j, s, L, o) => {
+		const k = legSide(r[i], r[j]), ax = k % 2 ? 0 : 1, c = centre(s, L);
+		const from = ax === 0 ? [c[0] + o, c[1]] : [c[0], c[1] + o];
+		const p = rayHit(s, L, DIRS[k][0], DIRS[k][1], from);
+		if (p[0] === from[0] && p[1] === from[1]) return;   // past the edge of the shape: leave this end alone
+		r[i] = p; r[j][ax] += o;
+	};
+	if (oa) move(0, 1, a, LA, oa);
+	if (ob) move(n - 1, n - 2, b, LB, ob);
+	return mayJog ? simplify(r) : r;   // with bend points, keep the points in step with their legs
+}
+
 // Geometry of a connection: kind ('line', 'curve', 'round' or 'spline'), the points it is drawn
 // from, and the handles (on-screen spots to drag a bend point from) with the gap each one fills.
 function buildGeom(l) {
@@ -384,7 +462,7 @@ function buildGeom(l) {
 	const endB = q => pb || rayHit(b, LB, ...unit(q[0] - cb[0], q[1] - cb[1]));
 	if (bends.length) {
 		if (l.style === 'elbow') {
-			const r = elbowThrough(a, LA, b, LB, bends, ka, kb);
+			const r0 = rawRoute(l), r = {pts: spreadRoute(l, r0.pts, a, LA, b, LB, false), legs: r0.legs};
 			const handles = r.pts.slice(1).map((p, i) => ({p: mid2(r.pts[i], p), leg: r.legs[i]}))
 				.filter((h, i) => Math.hypot(r.pts[i + 1][0] - r.pts[i][0], r.pts[i + 1][1] - r.pts[i][1]) > 24);
 			return {kind: 'line', pts: r.pts, handles};
@@ -403,7 +481,7 @@ function buildGeom(l) {
 		const pts = [endA(pb || cb), endB(pa || ca)];
 		return {kind: 'line', pts, handles: [{p: mid2(pts[0], pts[1]), leg: 0}]};
 	}
-	const route = autoRoute(a, LA, b, LB, ka, kb) || simpleElbow(a, LA, b, LB, ka, kb);
+	const route = spreadRoute(l, rawRoute(l).pts, a, LA, b, LB, true);
 	if (l.style === 'elbow') {
 		// Dragging a handle of an automatic route first keeps its corners as bend points.
 		const handles = route.slice(1).map((p, i) => ({p: mid2(route[i], p), leg: i, freeze: route.slice(1, -1)}))
@@ -518,6 +596,43 @@ function arrowHead(tip, u, kind, col) {
 	const a = `${r1(bx + nx)},${r1(by + ny)}`, b = `${r1(bx - nx)},${r1(by - ny)}`, t = `${r1(tip[0])},${r1(tip[1])}`;
 	if (kind === 'open') return `<path d="M${a} L${t} L${b}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>`;
 	return `<path d="M${a} L${t} L${b} Z" fill="${col}"/>`;
+}
+
+// ---------- movable labels ----------
+// A line as a list of points close enough together to measure along (curves are sampled).
+function pathSamples(g) {
+	if (g.kind === 'curve' || g.kind === 'spline') {
+		const out = [];
+		for (const q of curvePieces(g)) for (let i = out.length ? 1 : 0; i <= 16; i++) out.push(bezAt(q, i / 16));
+		return out;
+	}
+	return g.pts;
+}
+// The label's spot: labelT is how far along the line (0 start, 1 end); the middle when unset.
+function labelPoint(l, g) {
+	if (l.labelT == null) return midPoint(g);
+	const P = pathSamples(g), seg = [];
+	let total = 0;
+	for (let i = 1; i < P.length; i++) { const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); seg.push(d); total += d; }
+	let want = l.labelT * total;
+	for (let i = 0; i < seg.length; i++) {
+		if (want <= seg[i] && seg[i] > 0) { const f = want / seg[i]; return [P[i][0] + (P[i + 1][0] - P[i][0]) * f, P[i][1] + (P[i + 1][1] - P[i][1]) * f]; }
+		want -= seg[i];
+	}
+	return P[P.length - 1].slice();
+}
+// How far along the line (0..1) the point nearest to p is.
+function nearestT(g, p) {
+	const P = pathSamples(g);
+	let total = 0, best = Infinity, at = 0;
+	for (let i = 1; i < P.length; i++) {
+		const a = P[i - 1], b = P[i], dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+		const f = len ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (len * len))) : 0;
+		const d = Math.hypot(a[0] + dx * f - p[0], a[1] + dy * f - p[1]);
+		if (d < best) { best = d; at = total + f * len; }
+		total += len;
+	}
+	return total ? at / total : .5;
 }
 
 function midPoint(g) {
@@ -685,12 +800,14 @@ function linkSVG(l, isSel, forExport) {
 	h += `<path d="${d}" fill="none" stroke="${col}" stroke-width="${+l.width || 1.6}"${l.dashed ? ' stroke-dasharray="6 4"' : ''} stroke-linejoin="round"/>` + heads;
 	const typing = !forExport && editing && editing.id === l.id;
 	if (l.label && !typing) {
-		const m = midPoint(g), lines = String(l.label).split('\n');
+		const m = labelPoint(l, g), lines = String(l.label).split('\n');
 		const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
+		if (!forExport) h += `<g data-label="${l.id}" class="label">`;
 		h += `<rect x="${r1(m[0] - w / 2)}" y="${r1(m[1] - hh / 2)}" width="${r1(w)}" height="${hh}" rx="4" fill="#ffffff" opacity=".92"/>`;
 		lines.forEach((t, i) => {
 			h += `<text x="${r1(m[0])}" y="${r1(m[1] - hh / 2 + 2 + i * 15 + 11.5)}" font-size="12" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
 		});
+		if (!forExport) h += '</g>';
 	}
 	if (forExport) return `<g>${h}</g>`;
 	if (isSel) {
@@ -712,7 +829,8 @@ function linkSVG(l, isSel, forExport) {
 
 function render() {
 	LAY = new Map(doc.shapes.map(s => [s.id, layout(s)]));
-	GEOM = new Map();
+	GEOM = new Map(); ROUTES = new Map();
+	SPREAD = spreadEnds();
 	let h = '';
 	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), sel.has(s.id), false);
 	for (const l of doc.links) h += linkSVG(l, sel.has(l.id), false);
@@ -723,10 +841,6 @@ function render() {
 	board.style.backgroundSize = `${gs}px ${gs}px`;
 	board.style.backgroundPosition = `${view.x}px ${view.y}px`;
 	$('#zoomPct').textContent = Math.round(view.z * 100) + '%';
-	$('#undoBtn').disabled = !undoStack.length;
-	$('#redoBtn').disabled = !redoStack.length;
-	$('#snapBtn').classList.toggle('on', snapOn);
-	$('#gridBtn').textContent = ui.grid ? 'Hide grid' : 'Show grid';
 	board.classList.toggle('nogrid', !ui.grid);
 	const dirty = savedSnap !== snap();
 	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : (dirty ? 'kept in this browser' : '');
@@ -791,6 +905,7 @@ function clean(d) {
 			pts: Array.isArray(l.pts) ? l.pts.filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).map(p => [+p[0], +p[1]]) : [],
 			fromSide: SIDE_NAMES.includes(l.fromSide) ? l.fromSide : 'auto',
 			toSide: SIDE_NAMES.includes(l.toSide) ? l.toSide : 'auto',
+			labelT: isFinite(l.labelT) && l.labelT !== null ? Math.max(0, Math.min(1, +l.labelT)) : undefined,
 		}));
 	return {version: 1, title: String(d.title || 'Diagram'), shapes, links};
 }
@@ -1060,6 +1175,53 @@ function moveStart() {
 		links: doc.links.filter(l => ids.has(l.from) && ids.has(l.to) && l.pts && l.pts.length).map(l => ({l, pts: l.pts.map(p => p.slice())}))};
 }
 
+// Smart guides: when the moved shapes' left, centre or right lines up with another shape's (or
+// top, middle, bottom), within a few screen pixels, say how far to shift to match and draw the
+// guide line across the shapes involved. start: [{s, x, y}] at the start of the drag.
+function smartGuides(start, dx, dy) {
+	if (!start.length) return null;
+	const ids = new Set(start.map(o => o.s.id)), tol = 6 / view.z;
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const o of start) {
+		const L = LAY.get(o.s.id);
+		if (!L) continue;
+		x0 = Math.min(x0, o.x + dx); y0 = Math.min(y0, o.y + dy); x1 = Math.max(x1, o.x + dx + L.W); y1 = Math.max(y1, o.y + dy + L.H);
+	}
+	const others = doc.shapes.filter(s => !ids.has(s.id) && LAY.has(s.id)).map(s => {
+		const L = LAY.get(s.id);
+		return {x0: s.x, x1: s.x + L.W, y0: s.y, y1: s.y + L.H};
+	});
+	const best = (mine, key) => {
+		let b = null;
+		for (const r of others) {
+			const theirs = key === 'x' ? [r.x0, (r.x0 + r.x1) / 2, r.x1] : [r.y0, (r.y0 + r.y1) / 2, r.y1];
+			for (const m of mine) for (const v of theirs) {
+				const d = v - m;
+				if (Math.abs(d) <= tol && (!b || Math.abs(d) < Math.abs(b.d))) b = {d, at: v};
+			}
+		}
+		return b;
+	};
+	const bx = best([x0, (x0 + x1) / 2, x1], 'x'), by = best([y0, (y0 + y1) / 2, y1], 'y');
+	if (!bx && !by) return null;
+	const sw = r1(1 / view.z), col = '#e11d48';
+	let svg = '';
+	if (bx) {
+		// Every shape (moved or not) with an edge or centre on this line, from the top one to the bottom one.
+		const ax0 = x0 + bx.d, ax1 = x1 + bx.d, on = r => [r.x0, (r.x0 + r.x1) / 2, r.x1].some(v => Math.abs(v - bx.at) < .5);
+		const hits = others.filter(on), ya = Math.min(y0 + (by ? by.d : 0), ...hits.map(r => r.y0)), yb = Math.max(y1 + (by ? by.d : 0), ...hits.map(r => r.y1));
+		if ([ax0, (ax0 + ax1) / 2, ax1].some(v => Math.abs(v - bx.at) < .5))
+			svg += `<line x1="${r1(bx.at)}" y1="${r1(ya - 10)}" x2="${r1(bx.at)}" y2="${r1(yb + 10)}" stroke="${col}" stroke-width="${sw}" pointer-events="none"/>`;
+	}
+	if (by) {
+		const ay0 = y0 + by.d, ay1 = y1 + by.d, on = r => [r.y0, (r.y0 + r.y1) / 2, r.y1].some(v => Math.abs(v - by.at) < .5);
+		const hits = others.filter(on), xa = Math.min(x0 + (bx ? bx.d : 0), ...hits.map(r => r.x0)), xb = Math.max(x1 + (bx ? bx.d : 0), ...hits.map(r => r.x1));
+		if ([ay0, (ay0 + ay1) / 2, ay1].some(v => Math.abs(v - by.at) < .5))
+			svg += `<line x1="${r1(xa - 10)}" y1="${r1(by.at)}" x2="${r1(xb + 10)}" y2="${r1(by.at)}" stroke="${col}" stroke-width="${sw}" pointer-events="none"/>`;
+	}
+	return {x: bx, y: by, svg};
+}
+
 // Ctrl+drag: put copies of the selected shapes (and the lines between them) on the board and move those.
 function copyForDrag() {
 	const shapes = selShapes(), map = {};
@@ -1155,6 +1317,10 @@ canvas.addEventListener('pointerdown', e => {
 	} else if (t.closest('[data-addbend]')) {
 		const el = t.closest('[data-addbend]'), id = el.dataset.addbend, g = GEOM.get(id), hd = g && g.handles[+el.dataset.i];
 		if (hd) drag = {kind: 'bend', id, add: hd, before: snap(), sx: w.x, sy: w.y, moved: false};
+	} else if (t.closest('[data-label]')) {
+		const id = t.closest('[data-label]').dataset.label;
+		if (!sel.has(id)) { sel = new Set([id]); renderPanel(); }
+		drag = {kind: 'label', id, before: snap(), sx: w.x, sy: w.y, moved: false};
 	} else if (t.closest('[data-shape]')) {
 		const id = t.closest('[data-shape]').dataset.shape, copy = e.ctrlKey || e.metaKey;
 		let toggleOff = null;
@@ -1195,7 +1361,12 @@ canvas.addEventListener('pointermove', e => {
 			renderPanel();
 		}
 		drag.moved = true;
-		for (const o of drag.start) { o.s.x = snapV(o.x + dx); o.s.y = snapV(o.y + dy); }
+		// Smart guides line the shapes up with others; where they do, the grid gives way. Alt: free.
+		const g = e.altKey ? null : smartGuides(drag.start, dx, dy);
+		const free = v => Math.round(v), sx = g && g.x ? free : e.altKey ? free : snapV, sy = g && g.y ? free : e.altKey ? free : snapV;
+		const ax = g && g.x ? g.x.d : 0, ay = g && g.y ? g.y.d : 0;
+		for (const o of drag.start) { o.s.x = sx(o.x + dx + ax); o.s.y = sy(o.y + dy + ay); }
+		temp = g ? g.svg : '';
 		if (drag.start.length) {
 			const o = drag.start[0], mx = o.s.x - o.x, my = o.s.y - o.y;
 			for (const k of drag.links) k.l.pts = k.pts.map(p => [p[0] + mx, p[1] + my]);
@@ -1207,6 +1378,11 @@ canvas.addEventListener('pointermove', e => {
 		const other = l && (drag.which === 'from' ? l.to : l.from), ok = tg && tg.id !== other, end = ok && tg.at ? tg.at : [w.x, w.y];
 		temp = `<line x1="${r1(drag.fx)}" y1="${r1(drag.fy)}" x2="${r1(end[0])}" y2="${r1(end[1])}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
 		if (ok) temp += targetMark(tg);
+	} else if (drag.kind === 'label') {
+		if (!drag.moved && Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z < 3) return;
+		drag.moved = true;
+		const l = byId(drag.id), g = l && linkGeom(l);
+		if (g) l.labelT = Math.round(Math.max(.02, Math.min(.98, nearestT(g, [w.x, w.y]))) * 1000) / 1000;
 	} else if (drag.kind === 'yn') {
 		drag.x = w.x; drag.y = w.y;
 		if (Math.hypot(w.x - drag.sx, w.y - drag.sy) * view.z > 3) drag.moved = true;
@@ -1254,6 +1430,7 @@ canvas.addEventListener('pointerup', e => {
 	if (d.kind === 'move' && d.moved) { pushUndo(d.before); renderPanel(); }
 	if (d.kind === 'move' && !d.moved && d.toggleOff) { sel.delete(d.toggleOff); renderPanel(); }
 	if (d.kind === 'bend' && d.moved) { pushUndo(d.before); renderPanel(); }
+	if (d.kind === 'label' && d.moved) pushUndo(d.before);
 	if (d.kind === 'reend' && d.moved) {
 		// Dropped on a shape: that end of the line now attaches there, by the side nearest the pointer
 		// (best side in the middle of the shape). Anywhere else: nothing changes.
@@ -1295,10 +1472,61 @@ canvas.addEventListener('pointerup', e => {
 				change(() => doc.links.push(l));
 				sel = new Set([l.id]); renderPanel();
 			}
+		} else if (!to) {
+			// Dropped on empty space: offer a shape to add there, already connected.
+			const w = toWorld(e);
+			render();
+			quickAdd(d.from, d.side, w, e.clientX, e.clientY);
+			temp = `<line x1="${r1(d.x0)}" y1="${r1(d.y0)}" x2="${r1(w.x)}" y2="${r1(w.y)}" stroke="#2563eb" stroke-width="1.6" stroke-dasharray="5 4" pointer-events="none"/>`;
 		}
 	}
 	render();
 });
+
+// ---------- quick-add ----------
+const OPPOSITE = {top: 'bottom', bottom: 'top', left: 'right', right: 'left'};
+let quick = null;   // {from, side, at} while the shape picker is open
+
+function quickAdd(from, side, at, cx, cy) {
+	const h = `<div class="mHead">Add a connected shape</div><div class="mTypes">${Object.entries(TYPES).map(([k, t]) =>
+		`<button data-m="qadd" data-v="${k}" class="${k === lastType ? 'on' : ''}" title="${t.label}"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('')}</div>`;
+	showMenu(h, cx + 8, cy + 8);
+	quick = {from, side, at};
+}
+
+// A new shape of this type beside shape `from`, joined to it from `side`. `at`: where its facing
+// side should be (a drop point); without it, a gap away from that side, clear of other shapes.
+function placeConnected(from, side, type, at) {
+	const src = byId(from), LS = LAY.get(from);
+	if (!src || !LS) return;
+	if (!side || side === 'auto') side = 'right';
+	const opp = OPPOSITE[side], k = sideOf(side), dir = DIRS[k];
+	const s = newShape(type, 0, 0), L = layout(s);
+	const put = p => {
+		s.x = opp === 'left' ? p.x : opp === 'right' ? p.x - L.W : p.x - L.W / 2;
+		s.y = opp === 'top' ? p.y : opp === 'bottom' ? p.y - L.H : p.y - L.H / 2;
+		if (snapOn) { s.x = Math.round(s.x / GRID) * GRID; s.y = Math.round(s.y / GRID) * GRID; }
+	};
+	if (at) put(at);
+	else {
+		const q = sidePt(src, LS, k);
+		const hits = () => doc.shapes.some(o => { const M = LAY.get(o.id) || layout(o);
+			return s.x < o.x + M.W + 10 && s.x + L.W + 10 > o.x && s.y < o.y + M.H + 10 && s.y + L.H + 10 > o.y; });
+		// Try spots out from that side, nearest first: straight out, then shifted sideways, then further out.
+		const across = dir[0] ? L.H + 30 : L.W + 30, spots = [];
+		for (let i = 0; i < 8; i++) for (const k of [0, 1, -1, 2, -2]) {
+			const g = 70 + i * 60, sx = dir[0] ? 0 : k * across, sy = dir[0] ? k * across : 0;
+			spots.push({x: q[0] + dir[0] * g + sx, y: q[1] + dir[1] * g + sy, d: g + Math.abs(k) * across * .8});
+		}
+		spots.sort((a, b) => a.d - b.d);
+		for (const p of spots) { put(p); if (!hits()) break; }
+	}
+	const l = Object.assign(newLink(from, s.id), {fromSide: side, toSide: opp});
+	lastType = type;
+	change(() => { doc.shapes.push(s); doc.links.push(l); });
+	sel = new Set([s.id]); render(); renderPanel();
+	startEdit(s.id, true);
+}
 
 function onDouble(t, e) {
 	if (t.closest('[data-bend]')) {
@@ -1342,6 +1570,12 @@ document.addEventListener('keydown', e => {
 	if (e.key === 'Escape') { sel = new Set(); render(); renderPanel(); return; }
 	if (e.key === 'Enter' && sel.size === 1) { e.preventDefault(); startEdit([...sel][0]); return; }
 	const arrows = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+	if (mod && arrows[e.key] && sel.size === 1 && selShapes().length === 1) {
+		e.preventDefault();
+		const s = selShapes()[0];
+		placeConnected(s.id, {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDown: 'bottom'}[e.key], s.type === 'text' ? lastType : s.type, null);
+		return;
+	}
 	if (arrows[e.key] && selShapes().length) {
 		e.preventDefault();
 		const step = e.shiftKey ? GRID * 5 : snapOn ? GRID : 1;
@@ -1424,10 +1658,11 @@ function renderPanel() {
 	h += `<div class="sec"><details id="howTo"${ui.help ? ' open' : ''}><summary>How to</summary><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
-		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Lines go around shapes; select one and drag its small rings to bend it, or drag an end square onto another shape to reconnect it.</li>
-		<li><kbd>Ctrl</kbd>+drag a shape to copy it.</li>
+		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Drop it on empty space to pick a new shape there, already connected. Lines go around shapes; select one and drag its small rings to bend it, drag an end square onto another shape to reconnect it, or drag its label along it.</li>
+		<li><kbd>Ctrl</kbd>+<kbd>→</kbd> (or another arrow) adds a connected shape on that side of the selected one.</li>
+		<li><kbd>Ctrl</kbd>+drag a shape to copy it. Red guides show when it lines up with another shape; hold <kbd>Alt</kbd> to move freely.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
-		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands.</li>
+		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands. The same commands are in the File, Edit and View menus.</li>
 		<li><kbd>F11</kbd> full screen: only the drawing. <kbd>F11</kbd> or <kbd>Esc</kbd> to come back.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>
 		<li><kbd>Del</kbd> delete · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy, paste · arrows nudge · <kbd>Enter</kbd> edit text</li>
@@ -1511,12 +1746,14 @@ function closeMenu() {
 	if (!menuEl) return;
 	if (menuBefore !== null) { pushUndo(menuBefore); menuBefore = null; }
 	menuEl.remove(); menuEl = null;
+	if (menuOf) { menuOf.classList.remove('open'); menuOf = null; }
+	if (quick) { quick = null; temp = ''; }
 	document.removeEventListener('pointerdown', menuOutside, true);
 	document.removeEventListener('keydown', menuKey, true);
 	window.removeEventListener('blur', closeMenu);
 	renderPanel(); render();
 }
-function menuOutside(e) { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }
+function menuOutside(e) { if (menuEl && !menuEl.contains(e.target) && !(menuOf && e.target.closest && e.target.closest('#menubar'))) closeMenu(); }
 function menuKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); } }
 
 function openShapeMenu(id, x, y) {
@@ -1606,6 +1843,7 @@ function openLinkMenu(id, x, y) {
 	h += `<div class="mLabel">Thickness</div>${seg('width', width, THICKNESS)}`;
 	h += `<div class="mSep"></div><button class="mItem" data-m="dashed"><span class="mTick">${list.every(l => l.dashed) ? '✓' : ''}</span>Dashed</button>`;
 	if (list.some(l => l.pts && l.pts.length)) h += `<button class="mItem" data-m="unbend">Automatic route<span class="mKey">drop bend points</span></button>`;
+	if (list.some(l => l.label && l.labelT != null)) h += `<button class="mItem" data-m="lmid">Label back to the middle</button>`;
 	h += `<button class="mItem" data-m="reverse">Reverse direction</button>
 		<div class="mSep"></div><button class="mItem danger" data-m="del">Delete<span class="mKey">Del</span></button>`;
 	showMenu(h, x, y);
@@ -1624,9 +1862,13 @@ function menuClick(e) {
 	const b = e.target.closest('[data-m]');
 	if (!b) return;
 	const m = b.dataset.m, v = b.dataset.v, list = selShapes(), lines = selLinks();
-	const cmd = {new: () => $('#newBtn').click(), open: openFile, save: () => saveFile(false), saveas: () => saveFile(true),
-		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo}[m];
+	const cmd = {new: newDiagram, open: openFile, save: () => saveFile(false), saveas: () => saveFile(true),
+		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo,
+		cut: () => { if (copySelected()) deleteSelected(); }, copy: copySelected, paste, selall: () => { sel = new Set(doc.shapes.map(s => s.id)); renderPanel(); render(); },
+		panel: () => { ui.panel = !ui.panel; applyUI(); }, side: () => { ui.side = ui.side === 'left' ? 'right' : 'left'; applyUI(); },
+		zin: () => zoomBy(1.2), zout: () => zoomBy(1 / 1.2), fit}[m];
 	if (cmd) { closeMenu(); cmd(); return; }
+	if (m === 'qadd') { const q = quick; closeMenu(); if (q) placeConnected(q.from, q.side, v, q.at); return; }
 	if (m === 'edit') { const id = (list[0] || lines[0] || {}).id; closeMenu(); if (id) startEdit(id); return; }
 	if (m === 'del') { closeMenu(); deleteSelected(); return; }
 	if (m === 'dup') { closeMenu(); duplicate(); return; }
@@ -1654,6 +1896,7 @@ function menuClick(e) {
 	if (m === 'width') change(() => lines.forEach(l => { l.width = +v; }));
 	if (m === 'dashed') { const all = lines.every(l => l.dashed); change(() => lines.forEach(l => { l.dashed = !all; })); }
 	if (m === 'unbend') change(() => lines.forEach(l => { l.pts = []; }));
+	if (m === 'lmid') change(() => lines.forEach(l => { delete l.labelT; }));
 	if (m === 'reverse') change(() => lines.forEach(l => {
 		[l.from, l.to] = [l.to, l.from]; [l.start, l.end] = [l.end, l.start]; [l.fromSide, l.toSide] = [l.toSide, l.fromSide];
 		l.pts = (l.pts || []).reverse();
@@ -1665,19 +1908,48 @@ function menuClick(e) {
 function openCanvasMenu(x, y) {
 	closeMenu();
 	finishEdit(); commitPanel();
-	const tick = on => `<span class="mTick">${on ? '✓' : ''}</span>`;
-	const item = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
-	const h = `<div class="mHead">${esc(doc.title || 'Diagram')}</div>`
-		+ item('new', 'New') + item('open', 'Open…', 'Ctrl+O') + item('save', 'Save', 'Ctrl+S') + item('saveas', 'Save as…', 'Ctrl+Shift+S')
-		+ `<div class="mSep"></div><div class="mLabel">Export</div>`
-		+ item('svg', 'SVG picture', '', !doc.shapes.length) + item('png', 'PNG picture', '', !doc.shapes.length) + item('pptx', 'PowerPoint slide (PPTX)', '', !doc.shapes.length)
-		+ `<div class="mSep"></div>`
-		+ `<button class="mItem" data-m="snap">${tick(snapOn)}Snap to grid</button>`
-		+ `<button class="mItem" data-m="grid">${tick(ui.grid)}Show grid</button>`
-		+ `<button class="mItem" data-m="full">${tick(fullMode)}Full screen<span class="mKey">F11</span></button>`
-		+ `<div class="mSep"></div>` + item('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + item('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
+	const h = `<div class="mHead">${esc(doc.title || 'Diagram')}</div>` + MENUS.file() + '<div class="mSep"></div>'
+		+ mTick('snap', 'Snap to grid', snapOn) + mTick('grid', 'Show grid', ui.grid) + mTick('full', 'Full screen', fullMode, 'F11')
+		+ '<div class="mSep"></div>' + mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
 	showMenu(h, x, y);
 }
+
+// ---------- menu bar ----------
+const mItem = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
+const mTick = (m, label, on, key = '') => `<button class="mItem" data-m="${m}"><span class="mTick">${on ? '✓' : ''}</span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
+const MENUS = {
+	file: () => mItem('new', 'New') + mItem('open', 'Open…', 'Ctrl+O') + mItem('save', 'Save', 'Ctrl+S') + mItem('saveas', 'Save as…', 'Ctrl+Shift+S')
+		+ '<div class="mSep"></div><div class="mLabel">Export</div>'
+		+ mItem('svg', 'SVG picture', '', !doc.shapes.length) + mItem('png', 'PNG picture', '', !doc.shapes.length) + mItem('pptx', 'PowerPoint slide (PPTX)', '', !doc.shapes.length),
+	edit: () => mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length) + '<div class="mSep"></div>'
+		+ mItem('cut', 'Cut', 'Ctrl+X', !sel.size) + mItem('copy', 'Copy', 'Ctrl+C', !sel.size) + mItem('paste', 'Paste', 'Ctrl+V', !clipboard)
+		+ mItem('dup', 'Duplicate', 'Ctrl+D', !sel.size) + mItem('del', 'Delete', 'Del', !sel.size) + '<div class="mSep"></div>'
+		+ mItem('selall', 'Select all shapes', 'Ctrl+A', !doc.shapes.length),
+	view: () => mTick('snap', 'Snap to grid', snapOn) + mTick('grid', 'Show grid', ui.grid) + '<div class="mSep"></div>'
+		+ mTick('panel', 'Panel', ui.panel, 'Ctrl+\\') + mItem('side', ui.side === 'left' ? 'Panel on the right' : 'Panel on the left') + '<div class="mSep"></div>'
+		+ mItem('zin', 'Zoom in') + mItem('zout', 'Zoom out') + mItem('fit', 'Fit the drawing') + '<div class="mSep"></div>'
+		+ mTick('full', 'Full screen', fullMode, 'F11'),
+};
+let menuOf = null;   // the menu-bar button whose menu is open
+function openBarMenu(btn) {
+	closeMenu();
+	finishEdit(); commitPanel();
+	const r = btn.getBoundingClientRect();
+	showMenu(MENUS[btn.dataset.menu](), r.left, r.bottom + 4);
+	menuEl.classList.add('barMenu');
+	menuOf = btn; btn.classList.add('open');
+}
+const menubar = $('#menubar');
+menubar.addEventListener('click', e => {
+	const b = e.target.closest('[data-menu]');
+	if (!b) return;
+	if (menuOf === b) closeMenu(); else openBarMenu(b);
+});
+// While one is open, pointing at another title opens that one, as in a desktop menu bar.
+menubar.addEventListener('pointerover', e => {
+	const b = e.target.closest('[data-menu]');
+	if (b && menuOf && menuOf !== b) openBarMenu(b);
+});
 
 canvas.addEventListener('contextmenu', e => {
 	e.preventDefault();
@@ -1698,7 +1970,7 @@ $('#title').addEventListener('focus', () => { panelBefore = snap(); });
 $('#title').addEventListener('input', e => { doc.title = e.target.value; render(); });
 $('#title').addEventListener('change', () => commitPanel());
 $('#title').addEventListener('blur', () => commitPanel());
-$('#newBtn').onclick = async () => {
+async function newDiagram() {
 	finishEdit();
 	if (!await okToReplace('Start a new diagram?')) return;
 	const before = snap();
@@ -1707,19 +1979,10 @@ $('#newBtn').onclick = async () => {
 	undoStack.push(before); redoStack = [];
 	$('#title').value = doc.title;
 	keepLocal(); view = {x: 80, y: 60, z: 1}; render(); renderPanel();
-};
-$('#openBtn').onclick = openFile;
-$('#saveBtn').onclick = () => saveFile(false);
-$('#saveAsBtn').onclick = () => saveFile(true);
-$('#svgBtn').onclick = downloadSVG;
-$('#pngBtn').onclick = downloadPNG;
-$('#undoBtn').onclick = undo;
-$('#redoBtn').onclick = redo;
-$('#snapBtn').onclick = toggleSnap;
-$('#gridBtn').onclick = toggleGrid;
-$('#fullBtn').onclick = toggleFull;
-$('#zoomIn').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z * 1.2, r.width / 2, r.height / 2); };
-$('#zoomOut').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z / 1.2, r.width / 2, r.height / 2); };
+}
+const zoomBy = f => { const r = canvas.getBoundingClientRect(); zoomAt(view.z * f, r.width / 2, r.height / 2); };
+$('#zoomIn').onclick = () => zoomBy(1.2);
+$('#zoomOut').onclick = () => zoomBy(1 / 1.2);
 $('#zoomFit').onclick = fit;
 $('#fileInput').onchange = e => { if (e.target.files[0]) openPlainFile(e.target.files[0]); e.target.value = ''; };
 
@@ -1822,7 +2085,7 @@ function placeEditor() {
 	} else {
 		const g = linkGeom(o);
 		if (!g) return;
-		[x, y] = midPoint(g);
+		[x, y] = labelPoint(o, g);
 		extra = ' translate(-50%, -50%)';
 		el.style.color = o.color || '#475569';
 	}
@@ -1834,7 +2097,6 @@ function applyUI() {
 	const lay = $('.layout');
 	lay.classList.toggle('left', ui.side === 'left');
 	lay.classList.toggle('nopanel', !ui.panel);
-	$('#panelBtn').classList.toggle('on', ui.panel);
 	$('#sideBtn').textContent = ui.side === 'left' ? 'Move right ⇥' : '⇤ Move left';
 	$('#sideBtn').title = ui.side === 'left' ? 'Put this panel on the right side' : 'Put this panel on the left side';
 	saveUI();
@@ -1871,8 +2133,7 @@ function toggleFull() {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fullMode) setFull(false); });
 if (browserFull) browserFull.addEventListener('change', () => { if (browserFull.matches !== fullMode && !document.fullscreenElement) setFull(browserFull.matches); });
 
-$('#panelBtn').onclick = () => { ui.panel = !ui.panel; applyUI(); };
-$('#hideBtn').onclick = () => { ui.panel = false; applyUI(); toast('Panel hidden. Ctrl+\\ or the Panel button brings it back.'); };
+$('#hideBtn').onclick = () => { ui.panel = false; applyUI(); toast('Panel hidden. Ctrl+\\ or View → Panel brings it back.'); };
 $('#sideBtn').onclick = () => { ui.side = ui.side === 'left' ? 'right' : 'left'; applyUI(); };
 
 // ---------- start ----------

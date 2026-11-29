@@ -218,7 +218,7 @@ function slideXML(sc, ox, oy, bx, by) {
 			+ `<a:ln w="${E(+l.width || 1.6)}">${fillXML(hex(l.color, '475569'))}${l.dashed ? '<a:prstDash val="dash"/>' : ''}<a:round/>`
 			+ end(l.start) + end(l.end).replace('headEnd', 'tailEnd') + `</a:ln></p:spPr></p:cxnSp>`;
 		if (l.label) {
-			const g = linkGeom(l), m = midPoint(g), lines = String(l.label).split('\n');
+			const g = linkGeom(l), m = labelPoint(l, g), lines = String(l.label).split('\n');
 			const w = Math.max(...lines.map(t => textW(t, false, 12))) + 10, hh = lines.length * 15 + 4;
 			tree += textBox('Label', m[0], m[1], w, hh, lines, 12, hex(l.color, '475569'), false, true);
 		}
@@ -341,4 +341,3 @@ function downloadPPTX() {
 	download(fileName('.pptx'), blob);
 }
 
-$('#pptxBtn').onclick = downloadPPTX;

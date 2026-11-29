@@ -5,6 +5,9 @@ items, joined by lines that route around other shapes.
 
 - Lines with right angles, curves or straight segments, with draggable bend points
 - Pick or drag which side of a shape a line leaves from and arrives at
+- Smart guides while moving, lines that keep apart, labels you can slide along a line
+- Drop a line on empty space (or press Ctrl+arrow) to add a connected shape
+- File, Edit and View menus, right-click menus, full screen (F11)
 - Type directly on shapes and lines
 - Decision diamonds with movable Y and N labels
 - Ctrl+drag to copy, undo and redo, snap to grid
