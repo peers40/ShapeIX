@@ -21,9 +21,10 @@ when testing it there.
 | File         | What it is |
 |--------------|------------|
 | `index.html` | The page: header bar, board, side panel, and all the CSS. Dark or light follows the system; the drawing paper is always light so it matches the exported pictures. |
-| `app.js`     | All the behaviour (about 1800 lines, plain JavaScript, no modules). |
+| `app.js`     | All the behaviour (about 2300 lines, plain JavaScript, no modules). |
 | `pptx.js`    | The PowerPoint export; loaded after `app.js` and uses its globals. |
 | `handoff.md` | This file. |
+| `README.md`  | Short public description for GitHub. |
 | `.claude/launch.json` | Starts `python -m http.server 8777` for the browser pane. |
 
 ## What it does
@@ -49,8 +50,7 @@ when testing it there.
   them. They are part of the SVG and PNG export.
 - **Colours:** 8 preset colour pairs, plus pickers for fill, border and text.
 - **Connections:** drag a blue port (●) on a shape onto another shape.
-  Dropping it on empty space does nothing (it used to make a copy; that is
-  now Ctrl+drag).
+  Dropping it on empty space shows a shape picker there (quick-add, below).
   - Routes: straight, right angles, or curved.
   - Right-angle and curved lines go around other shapes by themselves.
     Straight lines go straight across.
@@ -83,7 +83,8 @@ when testing it there.
 - **Editing:**
   - select, Shift-click or Shift-drag to select several (Ctrl-click also
     adds or removes one)
-  - move (snaps to a 10 px grid when Snap is on)
+  - move (snaps to a 10 px grid when Snap to grid is on, and to other shapes'
+    edges and centres with smart guides; Alt moves freely)
   - Ctrl+drag a shape to copy it (all selected shapes, with the lines between
     them); the originals stay where they were
   - resize with the handle at the bottom right
@@ -94,15 +95,16 @@ when testing it there.
   - undo and redo, 200 steps
 - **View:** drag empty space to pan (or Space+drag, or the middle mouse
   button), the wheel to zoom, and Fit.
-- **Side panel:** "Hide ✕" and "Move left / Move right" sit at its top; the
-  **Panel** button at the right of the header bar (or Ctrl+\) shows it again.
-  The choice is kept in `localStorage` (`shapeix.ui`).
+- **Side panel:** "Hide ✕" and "Move left / Move right" sit at its top;
+  View → Panel (or Ctrl+\) shows it again. The choice is kept in
+  `localStorage` (`shapeix.ui`).
 - **Files:**
   - Your work is kept in `localStorage` (`shapeix.doc`) between visits.
   - Save and Save as write a `.json` diagram; Open reads one, or drop a file on
     the page.
-  - SVG and PNG (2×) download a picture of the drawing on white.
-- **Example:** the first visit shows an example diagram, and New clears it.
+  - SVG and PNG (2×) download a picture of the diagram on screen, on white.
+  - PPTX downloads a PowerPoint file: one slide per diagram (see below).
+- **Example:** the first visit shows an example diagram, and File → New clears it.
 
 ### Shortcuts
 
@@ -118,9 +120,13 @@ when testing it there.
 | Ctrl+Shift+S | Save as |
 | Ctrl+O | Open |
 | Enter | Type on the selected shape or line |
-| Esc | Finish typing; otherwise deselect |
+| Esc | Finish typing; leave full screen; otherwise deselect |
 | Ctrl+\ | Hide or show the side panel |
+| Ctrl+arrow | Add a connected shape on that side of the selected shape |
+| Alt+Left / Alt+Up | Up one sub-diagram level (also Backspace with nothing selected) |
+| F11 | Full screen (only the drawing) |
 | Ctrl+drag a shape | Copy it |
+| Alt+drag a shape | Move it freely (no guides, no grid) |
 | Double-click a shape or line | Type on it |
 | Double-click a bend point | Remove it |
 | Double-click empty space | Add a shape and type on it |
@@ -129,21 +135,31 @@ when testing it there.
 
 ```json
 {
-	"version": 1, "app": "ShapeIX", "title": "Example diagram",
+	"version": 2, "app": "ShapeIX", "title": "Example diagram",
 	"shapes": [
 		{"id": "sa", "type": "round", "x": 0, "y": 0, "w": 180, "minH": 0,
 		 "header": "Customer", "items": ["Name", "Email"],
 		 "fill": "#dbeafe", "stroke": "#2563eb", "color": "#0f172a",
 		 "align": "left", "bullets": "dot", "divider": true,
-		 "yn": {"Y": "bottom", "N": "right"}, "showYN": true}
+		 "yn": {"Y": "bottom", "N": "right"}, "showYN": true, "sub": "d1"}
 	],
 	"links": [
 		{"id": "l1", "from": "sa", "to": "sb", "style": "elbow", "start": "none", "end": "arrow",
 		 "dashed": false, "label": "places", "color": "#475569", "width": 1.6,
-		 "pts": [[250, -60]], "fromSide": "auto", "toSide": "top"}
-	]
+		 "pts": [[250, -60]], "fromSide": "auto", "toSide": "top", "labelT": 0.3}
+	],
+	"subs": {
+		"d1": {"shapes": [...], "links": [...]}
+	}
 }
 ```
+
+- `shapes` and `links` at the top are the top-level diagram. `subs` holds the
+  sub-diagrams side by side (each `{shapes, links}`, which may have `sub`s of
+  their own); a shape with `"sub": "d1"` opens `subs.d1`. Version 1 files (no
+  `subs`) load unchanged.
+- `labelT` is where the label sits along its line (0 start .. 1 end); missing
+  means the middle.
 
 - `yn` gives the corner (`top`, `right`, `bottom` or `left`) of the Y and
   the N. Every shape has it, but only diamonds draw it.
@@ -162,10 +178,13 @@ when testing it there.
 
 ## How the code is laid out (`app.js`)
 
-- **State:** `doc` (title, shapes, links), `view` (pan x/y, zoom), `sel` (a
-  Set of selected ids, shared by shapes and links), the undo and redo stacks,
-  and `drag` (the current pointer gesture).
-- **`render()`** rebuilds the whole SVG from `doc` as a string on every change.
+- **State:** `book` (the whole file), `trail` (which sub-diagram is on screen)
+  and `doc` (the diagram on screen: title, shapes, links; see Sub-diagrams),
+  `view` (pan x/y, zoom), `sel` (a Set of selected ids, shared by shapes and
+  links), the undo and redo stacks, and `drag` (the current pointer gesture).
+- **`render()`** rebuilds the whole SVG from `doc` as a string on every change;
+  `prepare()` (called by it, and by the PPTX export per diagram) computes the
+  layouts (`LAY`) and line geometry (`GEOM`, `ROUTES`, `SPREAD`).
   That is fast enough for hundreds of shapes, and the same string code is used
   for the SVG export (`forExport`).
 - **`layout(s)`** measures and wraps text with a canvas (`textW`, `wrap`) and
@@ -203,7 +222,7 @@ when testing it there.
     (square to the shape) and the line from the point one head-length back
     along the curve (the visible line), and cuts the curve there with de Casteljau; `bezAt()` evaluates a
     cubic.
-  - `midPoint()` places the label.
+  - `labelPoint()` places the label (`midPoint()` when it was never moved).
 - **Diamond letters:** `ynPos()` gives each corner's letter spot, `ynSVG()`
   draws them (and, while one is dragged, the four drop targets).
 - **Typing on a shape:** `startEdit()` lays a `contenteditable` div
@@ -248,17 +267,19 @@ when testing it there.
   It acts on the selection; right-clicking a shape outside it selects that shape
   only. Each choice is one undo step; the colour pickers change live and make
   one undo step when the menu closes. Esc, a click outside, the wheel or leaving
-  the window closes it. Right-clicking empty space shows no menu.
+  the window closes it.
 - **Right-click menu on lines** (`openLinkMenu()`): edit label, route, leaves
   from / arrives at (Best, Top, Right, Bottom, Left), start and end marks,
   colour, thickness (Thin 1, Normal 1.6, Thick 2.5, Heavy 4), dashed, automatic
   route (when it has bend points), reverse direction and delete. A line under
   the pointer wins over a shape. Both menus use `showMenu()` and `menuClick()`.
 
-- **PPTX export** (`pptx.js`, the PPTX button): one 16:9 slide, the drawing fitted
-  and centred, never larger than 100%. The file is written by hand: a small
-  stored-ZIP writer (`zipFiles()`) and the minimal PowerPoint parts
-  (`pptxParts()`: presentation, one master, one blank layout, theme, slide).
+- **PPTX export** (`pptx.js`, File → Export → PowerPoint): one 16:9 slide per
+  diagram (sub-diagrams included), each drawing fitted and centred, never larger
+  than 100%. The file is written by hand: a small stored-ZIP writer
+  (`zipFiles()`) and the minimal PowerPoint parts (`pptxParts()`: presentation,
+  one master, one blank layout, theme, the slides). `slideXML()` builds one
+  slide; `buildPPTX()` walks the diagrams and links the slides.
   - Shapes: rectangle, rounded rectangle, ellipse/circle and diamond are
     PowerPoint's own shapes; hexagon, parallelogram, cylinder and note are custom
     outlines (`customGeom()`) with their own four connection points where
@@ -314,7 +335,7 @@ when testing it there.
 - **Right-click on empty space** (`openCanvasMenu()`): New, Open, Save, Save as,
   export SVG/PNG/PPTX, Snap to grid, Show grid, Full screen, Undo, Redo (greyed
   out when there is nothing to undo or redo).
-- **Full screen** (F11, the button, or the canvas menu): `body.fs` hides the top
+- **Full screen** (F11, View → Full screen, or the canvas menu): `body.fs` hides the top
   bar and the side panel so only the drawing shows; the app also asks the browser
   for real full screen where that is allowed. F11 or Esc comes back, as does
   leaving the browser's full screen. The app's own browser pane keeps the real
@@ -372,9 +393,23 @@ when testing it there.
   - undo and redo
   - lining shapes up
   - SVG export (with the Y and N), and the PNG image loading
+  - PPTX export opened in PowerPoint (through COM): shapes, text, connectors
+    attached to the right points and following moved shapes; three levels of
+    sub-diagrams giving three slides with the right click-through and Back links
+  - the right-click menus, the File/Edit/View menus, folding How to, grid and
+    snap toggles, full screen (button and Esc; the real F11 only scripted)
+  - smart guides, quick-add (drop on empty space, Ctrl+arrow), spread line ends,
+    dragging labels
+  - sub-diagrams: create, open by ⊞ and menu, back by path and Alt+Left, undo
+    across levels, copy/paste giving own copies, delete asking first, Move into a
+    sub-diagram, save and load round trip, version 1 files
+  - a selected line's handles are on top where lines overlap
 - No console errors.
-- Not tested by hand: the Save and Open file dialogs. They use the same code as
-  another editor where they work.
+- Not tested by hand: the Save and Open file dialogs, and real browser full
+  screen with F11 (the app's own browser pane blocks both).
+- In the Claude app's browser pane the page sometimes opens at 20% zoom: the
+  start-up Fit runs while the pane is in the background and reports no size.
+  It does not happen in a normal browser.
 - The folder is a git repository (branch `main`), pushed to github.com/peers40/ShapeIX.
 
 ## Known limits
