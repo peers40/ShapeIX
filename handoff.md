@@ -281,6 +281,20 @@ when testing it there.
     and point each connector is attached to, exporting the slide as PNG, then
     moving every shape and exporting again.
 
+- **Top bar**: Snap to grid and Show/Hide grid sit after the export buttons;
+  Full screen sits next to Panel. The hint line at the bottom of the board is
+  gone (the How to section covers it). How to folds open and shut (a
+  `<details>`); its state, the grid and snap are kept in `shapeix.ui`.
+- **Right-click on empty space** (`openCanvasMenu()`): New, Open, Save, Save as,
+  export SVG/PNG/PPTX, Snap to grid, Show grid, Full screen, Undo, Redo (greyed
+  out when there is nothing to undo or redo).
+- **Full screen** (F11, the button, or the canvas menu): `body.fs` hides the top
+  bar and the side panel so only the drawing shows; the app also asks the browser
+  for real full screen where that is allowed. F11 or Esc comes back, as does
+  leaving the browser's full screen. The app's own browser pane keeps the real
+  F11 key and blocks real full screen, so there only the button and the menu
+  work, inside the pane.
+
 ## State at handoff
 
 - Everything above works and was checked in a browser:

@@ -41,7 +41,7 @@ let sel = new Set();            // ids of selected shapes and links
 let undoStack = [], redoStack = [];
 let drag = null, temp = '';     // pointer gesture and its overlay
 let lastColor = 1, lastType = 'round', lastLinkStyle = 'elbow';
-let snapOn = true, spaceDown = false;
+let snapOn = true, spaceDown = false;   // snapOn is set from ui.snap at start-up
 let fileHandle = null, savedSnap = null;
 let panelBefore = null;         // snapshot taken when a panel field got focus
 let clipboard = null;
@@ -49,7 +49,7 @@ let LAY = new Map();            // id -> layout of the last render
 let GEOM = new Map();           // link id -> geometry of the last render
 let editing = null;             // inline text editor: {kind, id, el, before}
 const UI_STORE = 'shapeix.ui';
-const ui = Object.assign({panel: true, side: 'right'}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
+const ui = Object.assign({panel: true, side: 'right', grid: true, snap: true, help: true}, (() => { try { return JSON.parse(localStorage.getItem(UI_STORE)) || {}; } catch (e) { return {}; } })());
 const CORNERS = ['top', 'right', 'bottom', 'left'];
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // right, down, left, up
 const SIDES = ['right', 'bottom', 'left', 'top']; // the side each of DIRS points out of
@@ -726,6 +726,8 @@ function render() {
 	$('#undoBtn').disabled = !undoStack.length;
 	$('#redoBtn').disabled = !redoStack.length;
 	$('#snapBtn').classList.toggle('on', snapOn);
+	$('#gridBtn').textContent = ui.grid ? 'Hide grid' : 'Show grid';
+	board.classList.toggle('nogrid', !ui.grid);
 	const dirty = savedSnap !== snap();
 	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : (dirty ? 'kept in this browser' : '');
 	$('#saveState').classList.toggle('dirty', dirty && !!fileHandle);
@@ -1321,6 +1323,8 @@ canvas.addEventListener('wheel', e => {
 const typing = e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable;
 document.addEventListener('keydown', e => {
 	if (dialogOpen) return;
+	if (e.key === 'F11') { e.preventDefault(); toggleFull(); return; }
+	if (e.key === 'Escape' && fullMode && !typing(e) && !menuEl && !editing) { e.preventDefault(); toggleFull(); return; }
 	const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
 	if (mod && k === 's') { e.preventDefault(); finishEdit(); saveFile(e.shiftKey); return; }
 	if (mod && k === 'o') { e.preventDefault(); finishEdit(); openFile(); return; }
@@ -1417,16 +1421,18 @@ function renderPanel() {
 		h += `<div class="sec"><h2>Diagram</h2><div class="hint">${doc.shapes.length} shapes, ${doc.links.length} connections.</div>
 			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div></div>`;
 	}
-	h += `<div class="sec"><h2>How to</h2><div class="hint"><ul>
+	h += `<div class="sec"><details id="howTo"${ui.help ? ' open' : ''}><summary>How to</summary><div class="hint"><ul>
 		<li>Click a shape in the bar above, or double-click empty space, to add one.</li>
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
 		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Lines go around shapes; select one and drag its small rings to bend it, or drag an end square onto another shape to reconnect it.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
+		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands.</li>
+		<li><kbd>F11</kbd> full screen: only the drawing. <kbd>F11</kbd> or <kbd>Esc</kbd> to come back.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>\\</kbd> hides or shows this panel.</li>
 		<li><kbd>Del</kbd> delete · <kbd>Ctrl</kbd>+<kbd>D</kbd> duplicate · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> copy, paste · arrows nudge · <kbd>Enter</kbd> edit text</li>
 		<li>Your work is kept in this browser between visits. <b>Save</b> writes a <code>.json</code> file you can open again; SVG and PNG are pictures; PPTX is a PowerPoint slide with editable shapes and attached lines.</li>
-		</ul></div></div>`;
+		</ul></div></details></div>`;
 	panel.innerHTML = h;
 }
 
@@ -1462,6 +1468,7 @@ function commitPanel() {
 	render();
 }
 
+panel.addEventListener('toggle', e => { if (e.target.id === 'howTo') { ui.help = e.target.open; saveUI(); } }, true);
 panel.addEventListener('focusin', e => { if (e.target.dataset.f && panelBefore === null) panelBefore = snap(); });
 panel.addEventListener('focusout', e => { if (e.target.dataset.f) commitPanel(); });
 panel.addEventListener('input', e => applyField(e.target));
@@ -1617,6 +1624,9 @@ function menuClick(e) {
 	const b = e.target.closest('[data-m]');
 	if (!b) return;
 	const m = b.dataset.m, v = b.dataset.v, list = selShapes(), lines = selLinks();
+	const cmd = {new: () => $('#newBtn').click(), open: openFile, save: () => saveFile(false), saveas: () => saveFile(true),
+		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo}[m];
+	if (cmd) { closeMenu(); cmd(); return; }
 	if (m === 'edit') { const id = (list[0] || lines[0] || {}).id; closeMenu(); if (id) startEdit(id); return; }
 	if (m === 'del') { closeMenu(); deleteSelected(); return; }
 	if (m === 'dup') { closeMenu(); duplicate(); return; }
@@ -1651,6 +1661,24 @@ function menuClick(e) {
 	closeMenu();
 }
 
+// Right-click on empty space: the file, export, grid and undo commands.
+function openCanvasMenu(x, y) {
+	closeMenu();
+	finishEdit(); commitPanel();
+	const tick = on => `<span class="mTick">${on ? '✓' : ''}</span>`;
+	const item = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
+	const h = `<div class="mHead">${esc(doc.title || 'Diagram')}</div>`
+		+ item('new', 'New') + item('open', 'Open…', 'Ctrl+O') + item('save', 'Save', 'Ctrl+S') + item('saveas', 'Save as…', 'Ctrl+Shift+S')
+		+ `<div class="mSep"></div><div class="mLabel">Export</div>`
+		+ item('svg', 'SVG picture', '', !doc.shapes.length) + item('png', 'PNG picture', '', !doc.shapes.length) + item('pptx', 'PowerPoint slide (PPTX)', '', !doc.shapes.length)
+		+ `<div class="mSep"></div>`
+		+ `<button class="mItem" data-m="snap">${tick(snapOn)}Snap to grid</button>`
+		+ `<button class="mItem" data-m="grid">${tick(ui.grid)}Show grid</button>`
+		+ `<button class="mItem" data-m="full">${tick(fullMode)}Full screen<span class="mKey">F11</span></button>`
+		+ `<div class="mSep"></div>` + item('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + item('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
+	showMenu(h, x, y);
+}
+
 canvas.addEventListener('contextmenu', e => {
 	e.preventDefault();
 	const ln = e.target.closest && e.target.closest('[data-link]');
@@ -1658,7 +1686,7 @@ canvas.addEventListener('contextmenu', e => {
 	const g = e.target.closest && e.target.closest('[data-shape]');
 	const id = g ? g.dataset.shape : shapeAt(toWorld(e));
 	if (id) openShapeMenu(id, e.clientX, e.clientY);
-	else closeMenu();
+	else openCanvasMenu(e.clientX, e.clientY);
 });
 canvas.addEventListener('wheel', () => closeMenu(), {passive: true});
 
@@ -1687,7 +1715,9 @@ $('#svgBtn').onclick = downloadSVG;
 $('#pngBtn').onclick = downloadPNG;
 $('#undoBtn').onclick = undo;
 $('#redoBtn').onclick = redo;
-$('#snapBtn').onclick = () => { snapOn = !snapOn; render(); };
+$('#snapBtn').onclick = toggleSnap;
+$('#gridBtn').onclick = toggleGrid;
+$('#fullBtn').onclick = toggleFull;
 $('#zoomIn').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z * 1.2, r.width / 2, r.height / 2); };
 $('#zoomOut').onclick = () => { const r = canvas.getBoundingClientRect(); zoomAt(view.z / 1.2, r.width / 2, r.height / 2); };
 $('#zoomFit').onclick = fit;
@@ -1807,14 +1837,46 @@ function applyUI() {
 	$('#panelBtn').classList.toggle('on', ui.panel);
 	$('#sideBtn').textContent = ui.side === 'left' ? 'Move right ⇥' : '⇤ Move left';
 	$('#sideBtn').title = ui.side === 'left' ? 'Put this panel on the right side' : 'Put this panel on the left side';
-	try { localStorage.setItem(UI_STORE, JSON.stringify({panel: ui.panel, side: ui.side})); } catch (e) { /* blocked */ }
+	saveUI();
 	render();
 }
+function saveUI() {
+	try { localStorage.setItem(UI_STORE, JSON.stringify({panel: ui.panel, side: ui.side, grid: ui.grid, snap: snapOn, help: ui.help})); } catch (e) { /* blocked */ }
+}
+function toggleSnap() { snapOn = !snapOn; saveUI(); render(); }
+function toggleGrid() { ui.grid = !ui.grid; saveUI(); render(); }
+
+// Full screen shows only the drawing: the app hides its bars itself, and also asks the browser
+// for real full screen where that is allowed. F11, the button or the canvas menu go in;
+// F11 or Esc come out.
+let fullMode = false;
+const browserFull = window.matchMedia ? matchMedia('(display-mode: fullscreen)') : null;
+function setFull(on) {
+	fullMode = on;
+	finishEdit(); closeMenu();
+	document.body.classList.toggle('fs', on);
+	render();
+}
+function toggleFull() {
+	if (fullMode) {
+		setFull(false);
+		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	} else {
+		setFull(true);
+		toast('Full screen: F11 or Esc to come back.');
+		if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+	}
+}
+// Leaving the browser's full screen (its own Esc) leaves ours too; the browser's own F11 enters it.
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fullMode) setFull(false); });
+if (browserFull) browserFull.addEventListener('change', () => { if (browserFull.matches !== fullMode && !document.fullscreenElement) setFull(browserFull.matches); });
+
 $('#panelBtn').onclick = () => { ui.panel = !ui.panel; applyUI(); };
 $('#hideBtn').onclick = () => { ui.panel = false; applyUI(); toast('Panel hidden. Ctrl+\\ or the Panel button brings it back.'); };
 $('#sideBtn').onclick = () => { ui.side = ui.side === 'left' ? 'right' : 'left'; applyUI(); };
 
 // ---------- start ----------
+snapOn = ui.snap !== false;
 function sample() {
 	const a = Object.assign(newShape('round', 0, 0, 1), {id: 'sa', header: 'Customer', items: ['Name', 'Email', 'Address'], align: 'left', bullets: 'dot'});
 	const b = Object.assign(newShape('round', 320, 0, 2), {id: 'sb', header: 'Order', items: ['Date', 'Total', 'Status'], align: 'left', bullets: 'dot'});

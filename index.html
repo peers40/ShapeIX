@@ -53,6 +53,10 @@ header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padd
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
 #board { position: relative; overflow: hidden; background-color: var(--paper);
   background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); }
+#board.nogrid { background-image: none; }
+body.fs { grid-template-rows: minmax(0, 1fr); }
+body.fs header.top, body.fs aside { display: none; }
+body.fs .layout { grid-template-columns: minmax(0, 1fr); }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; touch-action: none; cursor: default; }
 #canvas.panning { cursor: grabbing; }
 #canvas [data-shape] { cursor: move; }
@@ -78,8 +82,6 @@ header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padd
 #zoomBox { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; align-items: center; }
 #zoomBox button { background: var(--panel); }
 #zoomPct { font-size: 12px; color: #475569; min-width: 42px; text-align: center; }
-#hintBar { position: absolute; left: 12px; right: 230px; bottom: 16px; font-size: 12px; color: #64748b; pointer-events: none;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 aside { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; }
 .layout.left { grid-template-columns: 320px minmax(0, 1fr); }
@@ -90,6 +92,13 @@ aside { border-left: 1px solid var(--line); background: var(--panel); overflow: 
 .layout.left .panelBar { justify-content: flex-start; }
 .panelBar button { padding: 3px 9px; font-size: 12.5px; }
 .sec { padding: 12px 14px; border-bottom: 1px solid var(--line); display: grid; gap: 9px; }
+.sec details > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; user-select: none; }
+.sec details > summary::-webkit-details-marker { display: none; }
+.sec details > summary::before { content: '▸'; font-size: 11px; transition: transform .12s; }
+.sec details[open] > summary::before { transform: rotate(90deg); }
+.sec details[open] > summary { margin-bottom: 9px; }
+.sec details > summary:hover { color: var(--muted); }
 .sec h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); font-weight: 600; }
 .f { display: grid; gap: 3px; }
 .f > label { font-size: 12px; color: var(--muted); }
@@ -116,6 +125,7 @@ aside { border-left: 1px solid var(--line); background: var(--panel); overflow: 
 .ctxMenu .mItem { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; background: transparent; border-color: transparent; }
 .ctxMenu .mItem:hover, .ctxMenu .mItem:focus-visible { background: var(--accent-soft); border-color: transparent; }
 .ctxMenu .mItem.danger:hover { color: var(--bad); background: rgba(239, 111, 108, .12); }
+.ctxMenu .mItem:disabled { opacity: .45; cursor: default; background: transparent; }
 .ctxMenu .mKey { margin-left: auto; font-size: 11px; color: var(--faint); }
 .ctxMenu .mTick { width: 14px; color: var(--accent); font-weight: 700; }
 .ctxMenu .mTypes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 0 4px; }
@@ -157,18 +167,20 @@ body.dropping #dropCover { display: grid; }
   <button id="pngBtn" title="Download the drawing as a PNG picture">PNG</button>
   <button id="pptxBtn" title="Download as a PowerPoint slide with editable shapes and attached connectors">PPTX</button>
   <span class="sep"></span>
+  <button id="snapBtn" title="Snap shapes to the grid while moving">Snap to grid</button>
+  <button id="gridBtn" title="Show or hide the grid on the drawing">Hide grid</button>
+  <span class="sep"></span>
   <div class="shapes" id="shapeBar"></div>
   <span class="sep"></span>
   <button id="undoBtn" title="Ctrl+Z">Undo</button>
   <button id="redoBtn" title="Ctrl+Y">Redo</button>
-  <button id="snapBtn" title="Snap shapes to the grid while moving">Snap</button>
   <span class="grow"></span>
+  <button id="fullBtn" title="Show only the drawing (F11); Esc or F11 to come back">Full screen</button>
   <button id="panelBtn" title="Show or hide the side panel (Ctrl+\)">Panel</button>
 </header>
 <div class="layout">
   <div id="board">
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
-    <div id="hintBar">Double-click a shape to type in it · drag a blue ● onto another shape to connect · Ctrl+drag to copy · Shift+drag to select</div>
     <div id="zoomBox"><button id="zoomOut">−</button><span id="zoomPct">100%</span><button id="zoomIn">+</button><button id="zoomFit">Fit</button></div>
   </div>
   <aside id="side">
