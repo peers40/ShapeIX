@@ -166,17 +166,19 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		const left = s.align === 'left', algn = left ? 'l' : 'ctr';
 		let paras = '';
 		const headText = String(s.header || '');
-		if (headText) paras += `<a:p><a:pPr algn="${algn}">${spacing(HEAD_LH)}<a:buNone/></a:pPr>${headText.split('\n').map((t, i) => (i ? '<a:br><a:rPr lang="en-US" sz="' + pt(HEAD_FS) + '"/></a:br>' : '') + run(t, HEAD_FS, col, true)).join('')}</a:p>`;
+		const f = L.f;
+		if (headText) paras += `<a:p><a:pPr algn="${algn}">${spacing(f.hl)}<a:buNone/></a:pPr>${headText.split('\n').map((t, i) => (i ? '<a:br><a:rPr lang="en-US" sz="' + pt(f.hf) + '"/></a:br>' : '') + run(t, f.hf, col, true)).join('')}</a:p>`;
 		s.items.forEach((t, i) => {
 			const it = L.items[i], before = i === 0 && L.split ? `<a:spcBef><a:spcPts val="${Math.round((2 * GAP + 1) * .75 * sc * 100)}"/></a:spcBef>` : '';
 			const mark = it && it.bullet ? it.bullet : '';
 			const mar = mark && left ? ` marL="${E(it.bw)}" indent="${-E(it.bw)}"` : '';
 			const bu = !mark || !left ? '<a:buNone/>' : s.bullets === 'num' ? '<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/>' : '<a:buFont typeface="Arial"/><a:buChar char="•"/>';
-			paras += `<a:p><a:pPr${mar} algn="${algn}">${spacing(ITEM_LH)}${before}${bu}</a:pPr>${run(mark && !left ? mark + ' ' + t : t, ITEM_FS, col, false)}</a:p>`;
+			paras += `<a:p><a:pPr${mar} algn="${algn}">${spacing(f.il)}${before}${bu}</a:pPr>${run(mark && !left ? mark + ' ' + t : t, f.if, col, false)}</a:p>`;
 		});
-		if (!paras) paras = `<a:p><a:endParaRPr lang="en-US" sz="${pt(ITEM_FS)}"/></a:p>`;
-		const top = s.type === 'cylinder' ? E(2 * CYL) : 0;
-		const body = `<p:txBody><a:bodyPr wrap="square" lIns="${E(inset)}" tIns="${top}" rIns="${E(inset)}" bIns="0" anchor="ctr" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody>`;
+		if (!paras) paras = `<a:p><a:endParaRPr lang="en-US" sz="${pt(f.if)}"/></a:p>`;
+		// Room kept above and below the text (cylinder top, e-mail flap, wave...), and a stack's text
+		// sits on its front page (dx).
+		const body = `<p:txBody><a:bodyPr wrap="square" lIns="${E(Math.max(0, inset + L.dx))}" tIns="${E(L.rt)}" rIns="${E(Math.max(0, inset - L.dx))}" bIns="${E(L.rb)}" anchor="ctr" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody>`;
 		const name = (s.header || TYPES[s.type].label).split('\n')[0].slice(0, 60);
 		const link = jump.has(s.id) ? `<a:hlinkClick r:id="${jump.get(s.id)}" action="ppaction://hlinksldjump"/>` : '';
 		const main = `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}">${link}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
@@ -188,7 +190,7 @@ function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
 		if (L.split && s.divider) {
 			const full = ['rect', 'round', 'note', 'cylinder'].includes(s.type);
 			const x0 = s.x + (W - L.cw) / 2, a = full ? s.x : x0, b = full ? s.x + W : x0 + L.cw;
-			const yd = L.top + L.head.length * HEAD_LH + GAP;
+			const yd = L.top + L.head.length * L.f.hl + GAP;
 			const c = s.type === 'text' ? col : hex(s.stroke, '475569'), alpha = s.type === 'text' ? 40000 : 80000;
 			const did = nextId++;
 			extras.push({x0: a, y0: yd, x1: b, y1: yd, xml: `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${did}" name="Header line ${did}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>`
@@ -327,6 +329,32 @@ function customGeom(s, L, w, h) {
 		const arc = (st, sw) => `<a:arcTo wR="${fx(W / 2)}" hR="${fy(CYL)}" stAng="${st}" swAng="${sw}"/>`;
 		paths = `<a:path w="${w}" h="${h}">${M(0, CYL)}${arc(10800000, 10800000)}${Ln(W, H - CYL)}${arc(0, 10800000)}<a:close/></a:path>`
 			+ `<a:path w="${w}" h="${h}" fill="none">${M(0, CYL)}${arc(10800000, -10800000)}</a:path>`;
+	} else if (s.type === 'email') {
+		paths = `<a:path w="${w}" h="${h}">${poly([[0, 0], [W, 0], [W, H], [0, H]])}</a:path>`
+			+ `<a:path w="${w}" h="${h}" fill="none">${M(1, 1)}${Ln(W / 2, FLAP)}${Ln(W - 1, 1)}</a:path>`;
+	} else if (s.type === 'folder') {
+		paths = `<a:path w="${w}" h="${h}">${poly(outline(s, L).map(p => [p[0] - s.x, p[1] - s.y]))}</a:path>`
+			+ `<a:path w="${w}" h="${h}" fill="none">${M(0, TAB)}${Ln(W * .38 + TAB, TAB)}</a:path>`;
+	} else if (s.type === 'docs') {
+		// PowerPoint fills every path of a shape before stroking any, so the pages can't hide each
+		// other: draw the stack's outline, then only the edges of the pages that show.
+		const O = OFS;
+		paths = `<a:path w="${w}" h="${h}">${poly(outline(s, L).map(p => [p[0] - s.x, p[1] - s.y]))}</a:path>`
+			+ `<a:path w="${w}" h="${h}" fill="none">${M(2 * O, O)}${Ln(W - O, O)}${Ln(W - O, H - 2 * O - WAVE)}${M(O, 2 * O)}${Ln(W - 2 * O, 2 * O)}${Ln(W - 2 * O, H - O - WAVE)}</a:path>`;
+	} else if (s.type === 'timer') {
+		const R = W / 2, r = R - 5, ring = rr => { const pts = []; for (let i = 0; i < 48; i++) { const a = i / 48 * 2 * Math.PI; pts.push([R + rr * Math.cos(a), R + rr * Math.sin(a)]); } return pts; };
+		let ticks = '';
+		for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * Math.PI, k = i % 3 ? 3.5 : 6; ticks += M(R + Math.cos(a) * (r - 1), R + Math.sin(a) * (r - 1)) + Ln(R + Math.cos(a) * (r - 1 - k), R + Math.sin(a) * (r - 1 - k)); }
+		paths = `<a:path w="${w}" h="${h}">${poly(ring(R))}</a:path><a:path w="${w}" h="${h}" fill="none">${poly(ring(r))}${ticks}</a:path>`;
+	} else if (s.type === 'person') {
+		const top = bodyTop(0), r = shoulder(W, H), head = [];
+		for (let i = 0; i < 40; i++) { const a = i / 40 * 2 * Math.PI; head.push([W / 2 + HEAD * Math.cos(a), HEAD + HEAD * Math.sin(a)]); }
+		const body = [[0, H], [0, top + r]];
+		for (let i = 1; i < 8; i++) { const a = Math.PI + i / 8 * Math.PI / 2; body.push([r + r * Math.cos(a), top + r + r * Math.sin(a)]); }
+		body.push([r, top], [W - r, top]);
+		for (let i = 1; i < 8; i++) { const a = -Math.PI / 2 + i / 8 * Math.PI / 2; body.push([W - r + r * Math.cos(a), top + r + r * Math.sin(a)]); }
+		body.push([W, H]);
+		paths = `<a:path w="${w}" h="${h}">${poly(head)}</a:path><a:path w="${w}" h="${h}">${poly(body)}</a:path>`;
 	} else if (s.type === 'note') {
 		paths = `<a:path w="${w}" h="${h}">${poly([[0, 0], [W - FOLD, 0], [W, FOLD], [W, H], [0, H]])}</a:path>`
 			+ `<a:path w="${w}" h="${h}" fill="none">${M(W - FOLD, 0)}${Ln(W - FOLD, FOLD)}${Ln(W, FOLD)}</a:path>`;

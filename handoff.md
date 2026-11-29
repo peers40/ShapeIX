@@ -31,7 +31,10 @@ when testing it there.
 
 - **Shapes:** rectangle, rounded rectangle, ellipse, circle, diamond, hexagon,
   parallelogram, database (cylinder), note (folded corner), and text only
-  (no outline).
+  (no outline) in the top bar; under its **More ▾** button: e-mail (envelope),
+  cloud, file store (folder), document (wavy bottom), documents (a stack),
+  start / end (pill), person (head above shoulders) and timer (clock face). All
+  of them are in the right-click shape menu and the quick-add picker too.
   - You set a shape's width. Its height grows with the text, and "Min height"
     can make it taller.
   - Text wraps to fit inside each kind of shape.
@@ -43,6 +46,10 @@ when testing it there.
   - Double-clicking a line edits its label the same way.
   - The header can have a line under it.
   - Text can be centred or left-aligned.
+  - All text has one fixed size, except text-only shapes: they can be **Normal**,
+    **Heading** (20/15 px) or **Title** (28/17 px), for a title above a diagram or
+    section names. Panel and right-click menu (only for text-only shapes); a shape
+    too narrow for its header widens so it fits on one line.
   - Items can be marked with dots or numbers.
 - **Diamonds** show a **Y** and an **N** at two of their four corners. Drag a
   letter to another corner. Dropped on the other letter, they swap: the other
@@ -186,10 +193,12 @@ when testing it there.
 - Older files without these fields load fine.
 
 - `type` is one of `rect`, `round`, `ellipse`, `circle`, `diamond`,
-  `hexagon`, `parallelogram`, `cylinder`, `note` or `text`.
+  `hexagon`, `parallelogram`, `cylinder`, `note`, `text`, `email`, `cloud`,
+  `folder`, `doc`, `docs`, `terminal`, `person`, `timer` (or `gate`, made by the app).
 - `style` is `straight`, `elbow` or `curve`.
 - `start` and `end` are `none`, `arrow` or `open`.
 - `bullets` is `none`, `dot` or `num`.
+- `size` (text-only shapes) is `heading` or `title`; left out means normal.
 - `clean()` in `app.js` fills in missing fields and drops connections to
   shapes that don't exist, so hand-written files load safely.
 
@@ -401,6 +410,26 @@ when testing it there.
     shape it was on. PPTX: gates are dashed custom shapes that jump back to the
     parent slide. The `gate` type is in `TYPES` with `hidden: true`; `PICK()` lists
     the types you can add.
+- **Text sizes** (`SIZES`, `fonts(s)`, `setSize()`): `layout()` puts the shape's sizes
+  in `L.f` (`hf`/`hl` header font size and line height, `if`/`il` the items'), and
+  `shapeText()`, the typing editor (CSS variables `--hf`, `--hl`, `--if`, `--il` on
+  `#editor`) and the PPTX text all read them. Only `type: 'text'` shapes use anything
+  but normal. `setSize()` widens a shape to fit its header on one line, with 30 px to
+  spare because PowerPoint sets text a little wider than the browser (checked: a
+  heading and a title stay on one line in PowerPoint).
+- **The shapes under More** (`TYPES` entries with `more: true`; `openMoreShapes()`
+  shows them with their names in a drop-down under the button, which toggles it):
+  each has an `outline()` polygon (rays, ports, routing), its room for text in
+  `contentWidth()` and `layout()`, and its drawing in `shapeBody()`. `ROOM` holds
+  the space kept free above and below the text (e-mail flap, folder tab, document
+  wave, stacked pages, the person's head), stored in the layout as `rt`/`rb`; a stack's
+  text sits on its front page (`L.dx`). The cloud is an ellipse with eight lobes,
+  `wave()` makes a document's bottom edge, the timer is laid out like a circle. In
+  PPTX they are custom shapes (`customGeom()`): e-mail with its flap, folder with its
+  tab line, person as head and body, timer with its inner ring and ticks; documents
+  as one outline plus the visible page edges, since PowerPoint fills all paths of a
+  shape before stroking any. Checked in PowerPoint: all eight render and their
+  connectors attach.
 - **Tidy up** (`tidyUp(dir)`, `layered()`, `tidyItems()`): a layered (Sugiyama)
   layout, `dir` 'TB' or 'LR'. It works on the diagram on screen, or on the selection
   when two or more shapes are selected (the rest stays put). Each group of connected
@@ -524,7 +553,8 @@ when testing it there.
 - **Smart guides for equal gaps** between shapes, and guides while resizing.
 - **Lines keep apart along the whole route**, not only at their ends.
 - **Format painter** (copy one shape's style to others), and themes of your own.
-- **More shapes**: start/end, person, cloud, document stack, icons.
+- **More shapes**: API / interface, queue, server, manual step, off-page link,
+  sub-process, icons.
 - **Find (Ctrl+F)** in shape text, and a **minimap** for large diagrams.
 - **Copy as image** to the clipboard; **PDF export and printing**.
 - **Visio export** (.vsdx, written by hand like the PPTX; needs Visio to test).

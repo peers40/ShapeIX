@@ -8,6 +8,14 @@ const canvas = $('#canvas'), world = $('#world'), board = $('#board'), panel = $
 const P = 12;                       // padding inside a shape
 const HEAD_FS = 14, HEAD_LH = 19;   // header font size / line height
 const ITEM_FS = 13, ITEM_LH = 18;   // item font size / line height
+// Text sizes. Every shape uses 'normal'; a text-only shape can also be a heading or a title
+// (s.size). hf/hl: header font size and line height, if/il: the items'.
+const SIZES = {
+	normal: {label: 'Normal', hf: HEAD_FS, hl: HEAD_LH, if: ITEM_FS, il: ITEM_LH},
+	heading: {label: 'Heading', hf: 20, hl: 26, if: 15, il: 20},
+	title: {label: 'Title', hf: 28, hl: 35, if: 17, il: 23},
+};
+const fonts = s => (s.type === 'text' && SIZES[s.size]) || SIZES.normal;
 const GAP = 7;                      // space around the header divider
 const HEX = 22, SKEW = 18, CYL = 10, FOLD = 16;
 const GRID = 10, ARROW = 10;
@@ -25,11 +33,25 @@ const TYPES = {
 	cylinder: {label: 'Database', icon: '<path d="M4 4 V14 A9 3 0 0 0 22 14 V4"/><ellipse cx="13" cy="4" rx="9" ry="3"/>'},
 	note: {label: 'Note', icon: '<path d="M3 2 H18 L23 7 V16 H3 Z M18 2 V7 H23"/>'},
 	text: {label: 'Text only', icon: '<path d="M7 4 H19 M13 4 V15"/>'},
+	// The shapes under "More" in the top bar (more: true).
+	email: {label: 'E-mail', more: true, icon: '<rect x="2" y="3" width="22" height="13" rx="1"/><path d="M2 3 L13 10 L24 3"/>'},
+	cloud: {label: 'Cloud', more: true, icon: '<path d="M7.5 15.5 H19.5 A4 4 0 0 0 20 7.6 A6 6 0 0 0 8.6 6 A4.8 4.8 0 0 0 7.5 15.5 Z"/>'},
+	folder: {label: 'File store', more: true, icon: '<path d="M2 3 H10 L12 5.5 H24 V16 H2 Z M2 7 H24"/>'},
+	doc: {label: 'Document', more: true, icon: '<path d="M3 2 H23 V13.5 C18 10.5 15 17 10 15 C7 14 5 13.5 3 14.5 Z"/>'},
+	docs: {label: 'Documents', more: true, icon: '<path d="M8 1 H25 V11 M5.5 3.5 H22.5 V13.5"/><path d="M2 6 H20 V15 C16 13 13 18 9 16.5 C6 15.5 4 15.5 2 16.5 Z"/>'},
+	terminal: {label: 'Start / end', more: true, icon: '<rect x="2" y="4" width="22" height="11" rx="5.5"/>'},
+	person: {label: 'Person', more: true, icon: '<circle cx="13" cy="4.6" r="3.4"/><path d="M5 17 V13 A4 4 0 0 1 9 9.5 H17 A4 4 0 0 1 21 13 V17 Z"/>'},
+	timer: {label: 'Timer', more: true, icon: '<circle cx="13" cy="9" r="7.8"/><circle cx="13" cy="9" r="5.6"/><path d="M13 3.4 V5 M13 13 V14.6 M7.4 9 H9 M17 9 H18.6"/>'},
 	// Made by the app inside a sub-diagram, one per line into or out of the shape that opens it.
 	gate: {label: 'Entry or exit point', icon: '<path d="M2 3 H19 L24 9 L19 15 H2 Z"/>', hidden: true},
 };
 const PICK = () => Object.entries(TYPES).filter(([, t]) => !t.hidden);   // the types you can add
 const TIP = 16;                     // depth of an entry/exit point's arrow tip
+const FLAP = 18, TAB = 10, WAVE = 8, OFS = 6, HEAD = 15;   // e-mail flap, folder tab, document wave, stacked page offset, person's head radius
+// Room the new shapes keep free above and below their text (flap, tab, wave, head, pages).
+const ROOM = {email: [FLAP - 4, 0], folder: [TAB, 0], doc: [0, WAVE], docs: [2 * OFS, WAVE], person: [2 * HEAD + 4, 0]};
+// A person's shoulder radius, and where the body starts (below the head, with a small gap).
+const shoulder = (W, H) => Math.min(30, W / 4, (H - 2 * HEAD - 4) / 2), bodyTop = y => y + 2 * HEAD + 4;
 
 // Diagram themes. Each has 8 colour pairs for shapes (same meaning in every theme: neutral, blue,
 // green, yellow, orange, red, purple, dark), 8 line colours (the first is the default line) and
@@ -142,7 +164,7 @@ function toast(msg, kind = '') {
 // ---------- shapes ----------
 function newShape(type, x, y, colorIndex = lastColor) {
 	const c = COLORS[colorIndex] || COLORS[1];
-	const w = type === 'circle' ? 140 : type === 'diamond' ? 220 : type === 'text' || type === 'gate' ? 160 : 180;
+	const w = {circle: 140, diamond: 220, text: 160, gate: 160, terminal: 160, person: 150, timer: 120, email: 170, cloud: 200}[type] || 180;
 	return {id: uid('s'), type, x: Math.round(x / GRID) * GRID, y: Math.round(y / GRID) * GRID, w, minH: 0,
 		header: type === 'text' ? 'Text' : TYPES[type].label, items: [],
 		fill: type === 'text' ? 'none' : c.fill, stroke: c.stroke, color: THEME.text,
@@ -182,6 +204,10 @@ function contentWidth(type, W) {
 		case 'parallelogram': return W - 2 * SKEW - P;
 		case 'text': return W - 8;
 		case 'gate': return W - 2 * P - TIP;
+		case 'cloud': return W * .62 - P;
+		case 'timer': return W / Math.SQRT2 - P - 8;
+		case 'terminal': return W - 2 * P - 16;
+		case 'docs': return W - 2 * P - 2 * OFS;
 		default: return W - 2 * P;
 	}
 }
@@ -190,17 +216,18 @@ function contentWidth(type, W) {
 function layout(s) {
 	let W = s.w;
 	const cw = Math.max(30, contentWidth(s.type, W));
-	const head = s.header ? wrap(s.header, cw, true, HEAD_FS) : [];
+	const f = fonts(s);
+	const head = s.header ? wrap(s.header, cw, true, f.hf) : [];
 	const items = s.items.map((t, i) => {
 		const bullet = s.bullets === 'dot' ? '•' : s.bullets === 'num' ? (i + 1) + '.' : '';
-		const bw = bullet ? textW(bullet + ' ', false, ITEM_FS) + 2 : 0;
-		return {bullet, bw, lines: wrap(t, cw - (s.align === 'left' ? bw : 0), false, ITEM_FS)};
+		const bw = bullet ? textW(bullet + ' ', false, f.if) + 2 : 0;
+		return {bullet, bw, lines: wrap(t, cw - (s.align === 'left' ? bw : 0), false, f.if)};
 	});
 	const itemLines = items.reduce((n, it) => n + it.lines.length, 0);
-	let ch = head.length * HEAD_LH + itemLines * ITEM_LH;
+	let ch = head.length * f.hl + itemLines * f.il;
 	const split = head.length > 0 && itemLines > 0;
 	if (split) ch += 2 * GAP + 1;
-	if (!ch) ch = HEAD_LH;
+	if (!ch) ch = f.hl;
 	let H;
 	switch (s.type) {
 		case 'ellipse': H = ch * Math.SQRT2 + P; break;
@@ -208,12 +235,16 @@ function layout(s) {
 		case 'diamond': H = 2 * ch + P; break;
 		case 'cylinder': H = ch + 2 * P + 2 * CYL; break;
 		case 'text': H = ch + 8; break;
-		default: H = ch + 2 * P;
+		case 'cloud': H = ch * 1.55 + 2 * P; break;
+		case 'timer': H = Math.max(W, ch * Math.SQRT2 + P + 12); W = H; break;
+		default: H = ch + 2 * P + (ROOM[s.type] ? ROOM[s.type][0] + ROOM[s.type][1] : 0);
 	}
 	H = Math.max(H, s.minH || 0);
-	if (s.type === 'circle') W = H;
-	const top = s.type === 'cylinder' ? s.y + 2 * CYL + (H - 2 * CYL - ch) / 2 : s.y + (H - ch) / 2;
-	return {W, H, cw: contentWidth(s.type, W), head, items, ch, top, split};
+	if (s.type === 'circle' || s.type === 'timer') W = H;
+	const [rt, rb] = ROOM[s.type] || [s.type === 'cylinder' ? 2 * CYL : 0, 0];
+	const top = s.y + rt + (H - rt - rb - ch) / 2;
+	// dx: the text sits that far off the middle (the front page of a stack).
+	return {W, H, cw: contentWidth(s.type, W), head, items, ch, top, split, dx: s.type === 'docs' ? -OFS : 0, rt, rb, f};
 }
 
 // ---------- geometry ----------
@@ -232,8 +263,49 @@ function outline(s, L) {
 		case 'hexagon': return [[x + HEX, y], [x + W - HEX, y], [x + W, y + H / 2], [x + W - HEX, y + H], [x + HEX, y + H], [x, y + H / 2]];
 		case 'parallelogram': return [[x + SKEW, y], [x + W, y], [x + W - SKEW, y + H], [x, y + H]];
 		case 'gate': return [[x, y], [x + W - TIP, y], [x + W, y + H / 2], [x + W - TIP, y + H], [x, y + H]];
+		case 'cloud': {
+			// An ellipse with eight lobes: |sin| makes the dents between them sharp.
+			const pts = [];
+			for (let i = 0; i < 96; i++) {
+				const a = i / 96 * 2 * Math.PI, k = .84 + .16 * Math.abs(Math.sin(4 * a + Math.PI / 8));
+				pts.push([x + W / 2 + W / 2 * k * Math.cos(a), y + H / 2 + H / 2 * k * Math.sin(a)]);
+			}
+			return pts;
+		}
+		case 'timer': return outline(Object.assign({}, s, {type: 'circle'}), L);
+		case 'terminal': {
+			const r = Math.min(H / 2, W / 2), pts = [];
+			for (let i = 0; i <= 16; i++) { const a = -Math.PI / 2 + i / 16 * Math.PI; pts.push([x + W - r + r * Math.cos(a), y + H / 2 + r * Math.sin(a)]); }
+			for (let i = 0; i <= 16; i++) { const a = Math.PI / 2 + i / 16 * Math.PI; pts.push([x + r + r * Math.cos(a), y + H / 2 + r * Math.sin(a)]); }
+			return pts;
+		}
+		case 'folder': return [[x, y], [x + W * .38, y], [x + W * .38 + TAB, y + TAB], [x + W, y + TAB], [x + W, y + H], [x, y + H]];
+		case 'doc': return [[x, y], [x + W, y], ...wave(x + W, x, y + H - WAVE)];
+		case 'docs': return [[x, y + 2 * OFS], [x + OFS, y + 2 * OFS], [x + OFS, y + OFS], [x + 2 * OFS, y + OFS], [x + 2 * OFS, y], [x + W, y],
+			[x + W, y + H - 2 * OFS - WAVE], [x + W - OFS, y + H - 2 * OFS - WAVE], [x + W - OFS, y + H - OFS - WAVE], [x + W - 2 * OFS, y + H - OFS - WAVE],
+			...wave(x + W - 2 * OFS, x, y + H - WAVE)];
+		case 'person': {
+			const cx = x + W / 2, top = bodyTop(y), r = shoulder(W, H), pts = [[x, y + H], [x, top + r]];
+			for (let i = 1; i < 8; i++) { const a = Math.PI + i / 8 * Math.PI / 2; pts.push([x + r + r * Math.cos(a), top + r + r * Math.sin(a)]); }
+			pts.push([cx - 7, top]);
+			// Round the head from where the neck meets it on the left, over the top, to the right
+			// (angle from the top, clockwise).
+			const t = Math.asin(7 / HEAD);
+			for (let i = 0; i <= 24; i++) { const a = Math.PI + t + i / 24 * (2 * Math.PI - 2 * t); pts.push([cx + HEAD * Math.sin(a), y + HEAD - HEAD * Math.cos(a)]); }
+			pts.push([cx + 7, top], [x + W - r, top]);
+			for (let i = 1; i < 8; i++) { const a = -Math.PI / 2 + i / 8 * Math.PI / 2; pts.push([x + W - r + r * Math.cos(a), top + r + r * Math.sin(a)]); }
+			pts.push([x + W, y + H]);
+			return pts;
+		}
 		default: return [[x, y], [x + W, y], [x + W, y + H], [x, y + H]];
 	}
+}
+
+// The wavy bottom edge of a document, from x = xa back to xb, around height yb (one S curve).
+function wave(xa, xb, yb) {
+	const pts = [];
+	for (let i = 0; i <= 24; i++) { const t = i / 24; pts.push([xa + (xb - xa) * t, yb + WAVE * .9 * Math.sin(t * 2 * Math.PI)]); }
+	return pts;
 }
 
 // Where a ray from the shape's centre (or from point `from` inside it) in direction (dx, dy)
@@ -742,6 +814,28 @@ function shapeBody(s, L) {
 			return `<path d="M${x},${y} H${r1(x + W - FOLD)} L${r1(x + W)},${y + FOLD} V${r1(y + H)} H${x} Z" ${A}/>`
 				+ `<path d="M${r1(x + W - FOLD)},${y} V${y + FOLD} H${r1(x + W)}" ${A}/>`;
 		case 'text': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" fill="transparent"/>`;
+		case 'email': return `<rect x="${x}" y="${y}" width="${r1(W)}" height="${r1(H)}" rx="2" ${A}/>`
+			+ `<path d="M${x + 1},${y + 1} L${r1(x + W / 2)},${y + FLAP} L${r1(x + W - 1)},${y + 1}" fill="none" stroke="${esc(stroke)}" stroke-width="1.5" stroke-linejoin="round"/>`;
+		case 'person': {
+			// The head floats just above rounded shoulders.
+			const top = bodyTop(y), r = r1(shoulder(W, H));
+			return `<circle cx="${r1(x + W / 2)}" cy="${y + HEAD}" r="${HEAD}" ${A}/>`
+				+ `<path d="M${x},${r1(y + H)} V${r1(top + r)} A${r},${r} 0 0 1 ${r1(x + r)},${top} H${r1(x + W - r)} A${r},${r} 0 0 1 ${r1(x + W)},${r1(top + r)} V${r1(y + H)} Z" ${A}/>`;
+		}
+		case 'folder': return poly(outline(s, L)) + `<path d="M${x},${y + TAB} H${r1(x + W * .38 + TAB)}" stroke="${esc(stroke)}" stroke-width="1.5"/>`;
+		case 'docs': {
+			// Two pages behind the front one, each a step up and to the right.
+			const page = k => `<rect x="${x + k * OFS}" y="${y + (2 - k) * OFS}" width="${r1(W - 2 * OFS)}" height="${r1(H - 2 * OFS - WAVE)}" ${A}/>`;
+			return page(2) + page(1) + poly([[x, y + 2 * OFS], [x + W - 2 * OFS, y + 2 * OFS], ...wave(x + W - 2 * OFS, x, y + H - WAVE)]);
+		}
+		case 'timer': {
+			const cx = x + W / 2, cy = y + H / 2, R = W / 2, r = R - 5;
+			let ticks = '';
+			for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * Math.PI, c = Math.cos(a), sn = Math.sin(a), k = i % 3 ? 3.5 : 6;
+				ticks += `M${r1(cx + c * (r - 1))},${r1(cy + sn * (r - 1))} L${r1(cx + c * (r - 1 - k))},${r1(cy + sn * (r - 1 - k))} `; }
+			return `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(R)}" ${A}/><circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(r)}" fill="none" stroke="${esc(stroke)}" stroke-width="1.2"/>`
+				+ `<path d="${ticks}" stroke="${esc(stroke)}" stroke-width="1.2" opacity=".7"/>`;
+		}
 		default: return poly(outline(s, L));
 	}
 }
@@ -750,8 +844,9 @@ function shapeBody(s, L) {
 // shapes, at the bottom-left of the others' box (clear of the Y and N and the blue dots).
 // Clicking it opens the sub-diagram.
 function badgeAt(s, L) {
-	const inside = ['rect', 'round', 'note', 'cylinder', 'text'].includes(s.type);
-	return inside ? [s.x + L.W - 20, s.y + L.H - 20] : [s.x - 6, s.y + L.H - 8];
+	const inside = ['rect', 'round', 'note', 'cylinder', 'text', 'email', 'folder', 'doc', 'docs'].includes(s.type);
+	const up = s.type === 'doc' || s.type === 'docs' ? WAVE : 0, left = s.type === 'docs' ? 2 * OFS : 0;   // clear of the wave and the back pages
+	return inside ? [s.x + L.W - 20 - left, s.y + L.H - 20 - up] : [s.x - 6, s.y + L.H - 8];
 }
 function subBadge(s, L, forExport) {
 	if (!s.sub) return '';
@@ -764,12 +859,12 @@ function subBadge(s, L, forExport) {
 function shapeText(s, L) {
 	const col = esc(s.type === 'text' ? ink(s.color || THEME.text) : s.color || THEME.text);
 	const left = s.align === 'left';
-	const x0 = s.x + (L.W - L.cw) / 2, xc = s.x + L.W / 2;
-	const tx = left ? x0 : xc, anchor = left ? 'start' : 'middle';
+	const x0 = s.x + (L.W - L.cw) / 2 + L.dx, xc = s.x + L.W / 2 + L.dx;
+	const tx = left ? x0 : xc, anchor = left ? 'start' : 'middle', f = L.f;
 	let out = '', y = L.top;
 	for (const line of L.head) {
-		out += `<text x="${r1(tx)}" y="${r1(y + HEAD_LH / 2 + HEAD_FS * .35)}" font-size="${HEAD_FS}" font-weight="600" fill="${col}" text-anchor="${anchor}">${esc(line)}</text>`;
-		y += HEAD_LH;
+		out += `<text x="${r1(tx)}" y="${r1(y + f.hl / 2 + f.hf * .35)}" font-size="${f.hf}" font-weight="${f.hf > HEAD_FS ? 700 : 600}" fill="${col}" text-anchor="${anchor}">${esc(line)}</text>`;
+		y += f.hl;
 	}
 	if (L.split) {
 		y += GAP;
@@ -783,15 +878,15 @@ function shapeText(s, L) {
 	}
 	for (const it of L.items) {
 		it.lines.forEach((line, i) => {
-			const by = r1(y + ITEM_LH / 2 + ITEM_FS * .35);
+			const by = r1(y + f.il / 2 + f.if * .35);
 			if (left) {
-				if (i === 0 && it.bullet) out += `<text x="${r1(x0)}" y="${by}" font-size="${ITEM_FS}" fill="${col}" opacity=".7">${esc(it.bullet)}</text>`;
-				out += `<text x="${r1(x0 + it.bw)}" y="${by}" font-size="${ITEM_FS}" fill="${col}">${esc(line)}</text>`;
+				if (i === 0 && it.bullet) out += `<text x="${r1(x0)}" y="${by}" font-size="${f.if}" fill="${col}" opacity=".7">${esc(it.bullet)}</text>`;
+				out += `<text x="${r1(x0 + it.bw)}" y="${by}" font-size="${f.if}" fill="${col}">${esc(line)}</text>`;
 			} else {
 				const t = i === 0 && it.bullet ? it.bullet + ' ' + line : line;
-				out += `<text x="${r1(xc)}" y="${by}" font-size="${ITEM_FS}" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
+				out += `<text x="${r1(xc)}" y="${by}" font-size="${f.if}" fill="${col}" text-anchor="middle">${esc(t)}</text>`;
 			}
-			y += ITEM_LH;
+			y += f.il;
 		});
 	}
 	return out;
@@ -1106,6 +1201,7 @@ function cleanDiagram(d) {
 		x: +s.x || 0, y: +s.y || 0, w: Math.max(40, +s.w || 180),
 		yn: s.yn && CORNERS.includes(s.yn.Y) && CORNERS.includes(s.yn.N) && s.yn.Y !== s.yn.N ? {Y: s.yn.Y, N: s.yn.N} : {Y: 'bottom', N: 'right'},
 		showYN: s.showYN !== false,
+		size: s.type === 'text' && SIZES[s.size] && s.size !== 'normal' ? s.size : undefined,
 	}));
 	const ids = new Set(shapes.map(s => s.id));
 	const links = (Array.isArray(d.links) ? d.links : [])
@@ -1895,6 +1991,19 @@ function setTheme(key) {
 	toast(`${B.name} theme`);
 }
 
+// Text-only shapes to size k (normal, heading, title). A shape too narrow for its header at the
+// new size widens so the header fits on one line (up to 900 px). One undo step.
+function setSize(list, k) {
+	const shapes = list.filter(s => s.type === 'text');
+	if (!shapes.length || !SIZES[k]) return;
+	change(() => shapes.forEach(s => {
+		if (k === 'normal') delete s.size; else s.size = k;
+		const need = Math.ceil(Math.max(0, ...String(s.header || '').split(/\n/).map(t => textW(t, true, SIZES[k].hf))) + 30);   // room to spare: PowerPoint sets text a little wider
+		if (need > s.w) s.w = Math.min(900, Math.ceil(need / GRID) * GRID);
+	}));
+	renderPanel();
+}
+
 // A shape takes colour pair c: fill and border, or for text-only shapes the text colour.
 function paint(s, c) {
 	if (s.type === 'text') { s.color = c.stroke; s.stroke = c.stroke; return; }
@@ -1922,6 +2031,9 @@ function shapeFields(list) {
 	h += `<div class="three"><div class="f"><label>Text align</label><select data-f="align">${opt('center', same(list, 'align'), 'Centre')}${opt('left', same(list, 'align'), 'Left')}</select></div>`;
 	h += `<div class="f"><label>Item marks</label><select data-f="bullets">${opt('none', same(list, 'bullets'), 'None')}${opt('dot', same(list, 'bullets'), '• Dots')}${opt('num', same(list, 'bullets'), '1. Numbers')}</select></div>`;
 	h += `<div class="f"><label>Min height</label><input type="number" data-f="minH" min="0" step="10" value="${same(list, 'minH')}"></div></div>`;
+	if (list.every(s => s.type === 'text'))
+		h += `<div class="f"><label>Text size</label><div class="row seg">${Object.entries(SIZES).map(([k, z]) =>
+			`<button data-act="tsize" data-v="${k}" class="${(same(list, 'size') || 'normal') === k ? 'on' : ''}">${z.label}</button>`).join('')}</div></div>`;
 	h += `<label class="check"><input type="checkbox" data-f="divider"${list.every(s => s.divider) ? ' checked' : ''}> Line under the header</label>`;
 	if (list.some(s => s.type === 'diamond'))
 		h += `<label class="check"><input type="checkbox" data-f="showYN"${list.every(s => s.type !== 'diamond' || s.showYN !== false) ? ' checked' : ''}> Y and N at the corners (drag them to move)</label>`;
@@ -2047,6 +2159,7 @@ panel.addEventListener('click', e => {
 		lastColor = +b.dataset.c;
 		change(() => notGates(selShapes()).forEach(s => paint(s, c)));
 	}
+	if (act === 'tsize') { setSize(notGates(selShapes()), b.dataset.v); return; }
 	if (act === 'gateup') { showGateLink(selShapes()[0]); return; }
 	if (act === 'lcolor') change(() => selLinks().forEach(l => { l.color = b.dataset.c; }));
 	if (act === 'del') deleteSelected();
@@ -2081,7 +2194,7 @@ function closeMenu() {
 	window.removeEventListener('blur', closeMenu);
 	renderPanel(); render();
 }
-function menuOutside(e) { if (menuEl && !menuEl.contains(e.target) && !(menuOf && e.target.closest && e.target.closest('#menubar'))) closeMenu(); }
+function menuOutside(e) { if (menuEl && !menuEl.contains(e.target) && !(menuOf && e.target.closest && e.target.closest('#menubar, #moreShapes'))) closeMenu(); }
 function menuKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); } }
 
 function openShapeMenu(id, x, y) {
@@ -2114,6 +2227,9 @@ function openShapeMenu(id, x, y) {
 		<button data-m="align" data-v="center" class="${on(align, 'center')}">Centre</button><button data-m="align" data-v="left" class="${on(align, 'left')}">Left</button></div>`;
 	h += `<div class="mLabel">Item marks</div><div class="mSeg">
 		<button data-m="bullets" data-v="none" class="${on(bullets, 'none')}">None</button><button data-m="bullets" data-v="dot" class="${on(bullets, 'dot')}">• Dots</button><button data-m="bullets" data-v="num" class="${on(bullets, 'num')}">1. Numbers</button></div>`;
+	if (list.every(s => s.type === 'text'))
+		h += `<div class="mLabel">Text size</div><div class="mSeg">${Object.entries(SIZES).map(([k, z]) =>
+			`<button data-m="tsize" data-v="${k}" class="${on(same(list, 'size') || 'normal', k)}">${z.label}</button>`).join('')}</div>`;
 	h += `<div class="mSep"></div><button class="mItem" data-m="divider"><span class="mTick">${list.every(s => s.divider) ? '✓' : ''}</span>Line under the header</button>`;
 	if (list.some(s => s.type === 'diamond'))
 		h += `<button class="mItem" data-m="showYN"><span class="mTick">${list.every(s => s.type !== 'diamond' || s.showYN !== false) ? '✓' : ''}</span>Y and N at the corners</button>`;
@@ -2202,6 +2318,7 @@ function menuClick(e) {
 	const m = b.dataset.m, v = b.dataset.v, all = selShapes(), list = notGates(all), lines = selLinks();
 	if (m === 'gateup') { const g = all.find(isGate); closeMenu(); if (g) showGateLink(g); return; }
 	if (m === 'dtheme') { closeMenu(); setTheme(v); return; }
+	if (m === 'addtype') { closeMenu(); const s = addShape(v); startEdit(s.id, true); return; }
 	if (m === 'apptheme') { closeMenu(); ui.theme = v; applyUI(); return; }
 	const cmd = {new: newDiagram, open: openFile, save: () => saveFile(false), saveas: () => saveFile(true),
 		svg: downloadSVG, png: downloadPNG, pptx: () => downloadPPTX(), snap: toggleSnap, grid: toggleGrid, full: toggleFull, undo, redo,
@@ -2227,6 +2344,7 @@ function menuClick(e) {
 		lastColor = +v;
 		change(() => list.forEach(s => paint(s, c)));
 	}
+	if (m === 'tsize') { closeMenu(); setSize(list, v); return; }
 	if (m === 'align' || m === 'bullets') change(() => list.forEach(s => { s[m] = v; }));
 	if (m === 'divider') { const all = list.every(s => s.divider); change(() => list.forEach(s => { s.divider = !all; })); }
 	if (m === 'showYN') {
@@ -2636,9 +2754,24 @@ canvas.addEventListener('contextmenu', e => {
 canvas.addEventListener('wheel', () => closeMenu(), {passive: true});
 
 // ---------- header bar ----------
-$('#shapeBar').innerHTML = PICK().map(([k, t]) =>
+$('#shapeBar').innerHTML = PICK().filter(([, t]) => !t.more).map(([k, t]) =>
 	`<button data-type="${k}" title="Add a ${t.label.toLowerCase()} shape"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('');
-$('#shapeBar').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) { finishEdit(); const s = addShape(b.dataset.type); startEdit(s.id, true); } });
+$('#shapeBar').insertAdjacentHTML('beforeend', '<button id="moreShapes" class="more" title="More shapes">More ▾</button>');
+$('#shapeBar').addEventListener('click', e => {
+	const b = e.target.closest('[data-type]');
+	if (b) { finishEdit(); const s = addShape(b.dataset.type); startEdit(s.id, true); return; }
+	if (e.target.closest('#moreShapes')) openMoreShapes();
+});
+// "More": the other shapes in a drop-down under the button, each with its name.
+function openMoreShapes() {
+	const btn = $('#moreShapes');
+	if (menuOf === btn) { closeMenu(); return; }
+	closeMenu(); finishEdit(); commitPanel();
+	const r = btn.getBoundingClientRect();
+	showMenu(`<div class="mMore">${PICK().filter(([, t]) => t.more).map(([k, t]) =>
+		`<button class="mItem" data-m="addtype" data-v="${k}"><svg viewBox="0 0 26 18">${t.icon}</svg>${t.label}</button>`).join('')}</div>`, r.left, r.bottom + 4);
+	menuOf = btn; btn.classList.add('open');
+}
 $('#title').addEventListener('focus', () => { panelBefore = snap(); });
 $('#title').addEventListener('input', e => { doc.title = e.target.value; render(); });
 $('#title').addEventListener('change', () => commitPanel());
@@ -2752,9 +2885,10 @@ function placeEditor() {
 	let x, y, extra = '';
 	if (editing.kind === 'shape') {
 		const L = LAY.get(o.id);
-		x = o.x + (L.W - L.cw) / 2; y = L.top;
+		x = o.x + (L.W - L.cw) / 2 + L.dx; y = L.top;
 		el.style.width = Math.max(30, L.cw) + 'px';
 		el.style.textAlign = o.align === 'left' ? 'left' : 'center';
+		for (const [k, v] of Object.entries({'--hf': L.f.hf, '--hl': L.f.hl, '--if': L.f.if, '--il': L.f.il})) el.style.setProperty(k, v + 'px');
 		el.style.color = o.type === 'text' ? ink(o.color || THEME.text) : o.color || THEME.text;
 	} else {
 		const g = linkGeom(o);

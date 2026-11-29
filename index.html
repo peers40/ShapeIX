@@ -62,6 +62,13 @@ header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padd
 .shapes button { padding: 4px 6px; display: grid; place-items: center; }
 .shapes svg { width: 26px; height: 18px; display: block; }
 .shapes svg * { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.shapes .more { padding: 4px 9px; font-size: 13px; }
+.shapes .more.open { border-color: var(--accent); color: var(--accent); }
+.ctxMenu:has(.mMore) { width: 290px; overflow-x: hidden; }
+.ctxMenu .mMore { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.ctxMenu .mMore .mItem { gap: 8px; }
+.ctxMenu .mMore svg { width: 26px; height: 18px; flex: none; }
+.ctxMenu .mMore svg * { fill: none; stroke: currentColor; stroke-width: 1.4; }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
 #board { position: relative; overflow: hidden; background-color: var(--paper);
@@ -92,9 +99,9 @@ body.fs .layout { grid-template-columns: minmax(0, 1fr); }
 #canvas .label:hover rect { stroke: #2563eb; stroke-width: 1; }
 #canvas .yn:hover circle { fill: rgba(37, 99, 235, .12); }
 #editor { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 5; min-width: 16px; min-height: 18px;
-  font: 13px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; white-space: pre-wrap; overflow-wrap: break-word;
+  font: var(--if, 13px)/var(--il, 18px) system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; white-space: pre-wrap; overflow-wrap: break-word;
   outline: 1.5px dashed #2563eb; outline-offset: 4px; caret-color: #2563eb; cursor: text; user-select: text; }
-#editor.shape::first-line { font-weight: 600; font-size: 14px; line-height: 19px; }
+#editor.shape::first-line { font-weight: 600; font-size: var(--hf, 14px); line-height: var(--hl, 19px); }
 #editor.link { font-size: 12px; line-height: 15px; background: #fff; border-radius: 4px; padding: 2px 5px; width: max-content; max-width: 320px; text-align: center; }
 #zoomBox { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; align-items: center; padding: 3px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); }
 #zoomBox button { background: var(--panel); }
