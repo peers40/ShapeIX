@@ -248,6 +248,11 @@ when testing it there.
   only. Each choice is one undo step; the colour pickers change live and make
   one undo step when the menu closes. Esc, a click outside, the wheel or leaving
   the window closes it. Right-clicking empty space shows no menu.
+- **Right-click menu on lines** (`openLinkMenu()`): edit label, route, leaves
+  from / arrives at (Best, Top, Right, Bottom, Left), start and end marks,
+  colour, thickness (Thin 1, Normal 1.6, Thick 2.5, Heavy 4), dashed, automatic
+  route (when it has bend points), reverse direction and delete. A line under
+  the pointer wins over a shape. Both menus use `showMenu()` and `menuClick()`.
 
 ## State at handoff
 

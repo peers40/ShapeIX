@@ -1495,7 +1495,7 @@ panel.addEventListener('click', e => {
 	renderPanel();
 });
 
-// ---------- right-click menu on shapes ----------
+// ---------- right-click menus on shapes and lines ----------
 // The panel's shape settings (except width and min height) in a menu at the pointer. It acts on
 // the selection: right-clicking a shape outside the selection selects just that shape first.
 let menuEl = null, menuBefore = null;
@@ -1543,6 +1543,11 @@ function openShapeMenu(id, x, y) {
 		<button class="mItem" data-m="dup">Duplicate<span class="mKey">Ctrl+D</span></button>
 		<button class="mItem" data-m="front">To front</button><button class="mItem" data-m="back">To back</button>
 		<div class="mSep"></div><button class="mItem danger" data-m="del">Delete<span class="mKey">Del</span></button>`;
+	showMenu(h, x, y);
+}
+
+// Puts a menu with this content on screen at x, y and wires it up.
+function showMenu(h, x, y) {
 	menuEl = document.createElement('div');
 	menuEl.className = 'ctxMenu';
 	menuEl.setAttribute('role', 'menu');
@@ -1560,6 +1565,45 @@ function openShapeMenu(id, x, y) {
 	window.addEventListener('blur', closeMenu);
 }
 
+const THICKNESS = [[1, 'Thin'], [1.6, 'Normal'], [2.5, 'Thick'], [4, 'Heavy']];
+
+// The connection panel's settings in a menu at the pointer, for the selected lines.
+function openLinkMenu(id, x, y) {
+	closeMenu();
+	finishEdit(); commitPanel();
+	if (!sel.has(id)) sel = new Set([id]);
+	sel = new Set([...sel].filter(k => doc.links.some(l => l.id === k)));   // lines only
+	renderPanel(); render();
+	const list = selLinks();
+	if (!list.length) return;
+	const on = (cur, v) => cur === v ? ' on' : '';
+	const style = same(list, 'style'), fromSide = same(list, 'fromSide'), toSide = same(list, 'toSide');
+	const start = same(list, 'start'), end = same(list, 'end'), color = same(list, 'color'), width = same(list, 'width');
+	const seg = (m, cur, opts) => `<div class="mSeg">${opts.map(([v, t]) => `<button data-m="${m}" data-v="${v}" class="${on(String(cur), String(v))}">${t}</button>`).join('')}</div>`;
+	const sides = [['auto', 'Best'], ['top', 'Top'], ['right', 'Right'], ['bottom', 'Bottom'], ['left', 'Left']];
+	const heads = [['none', 'Nothing'], ['arrow', 'Arrow'], ['open', 'Open']];
+	let title = list.length + ' lines';
+	if (list.length === 1) {
+		const l = list[0], a = byId(l.from), b = byId(l.to);
+		title = l.label ? l.label : `${a.header || TYPES[a.type].label} → ${b.header || TYPES[b.type].label}`;
+	}
+	let h = `<div class="mHead">${esc(title)}</div>`;
+	if (list.length === 1) h += `<button class="mItem" data-m="edit">Edit label<span class="mKey">Enter</span></button>`;
+	h += `<div class="mSep"></div><div class="mLabel">Route</div>${seg('style', style, [['straight', 'Straight'], ['elbow', 'Right angles'], ['curve', 'Curved']])}`;
+	h += `<div class="mLabel">Leaves from</div>${seg('fromSide', fromSide || '', sides)}`;
+	h += `<div class="mLabel">Arrives at</div>${seg('toSide', toSide || '', sides)}`;
+	h += `<div class="mLabel">Start</div>${seg('start', start, heads)}`;
+	h += `<div class="mLabel">End</div>${seg('end', end, heads)}`;
+	h += `<div class="mLabel">Colour</div><div class="mSw">${LINE_COLORS.map(c =>
+		`<button data-m="lcolor" data-v="${c}" class="${on(color, c)}" style="background:${c};border-color:${c === color ? 'var(--accent)' : 'transparent'}"></button>`).join('')}</div>`;
+	h += `<div class="mLabel">Thickness</div>${seg('width', width, THICKNESS)}`;
+	h += `<div class="mSep"></div><button class="mItem" data-m="dashed"><span class="mTick">${list.every(l => l.dashed) ? '✓' : ''}</span>Dashed</button>`;
+	if (list.some(l => l.pts && l.pts.length)) h += `<button class="mItem" data-m="unbend">Automatic route<span class="mKey">drop bend points</span></button>`;
+	h += `<button class="mItem" data-m="reverse">Reverse direction</button>
+		<div class="mSep"></div><button class="mItem danger" data-m="del">Delete<span class="mKey">Del</span></button>`;
+	showMenu(h, x, y);
+}
+
 // The three colour pickers change the drawing live; one undo step when the menu closes.
 function menuColor(e) {
 	const f = e.target.dataset.mf;
@@ -1572,8 +1616,8 @@ function menuColor(e) {
 function menuClick(e) {
 	const b = e.target.closest('[data-m]');
 	if (!b) return;
-	const m = b.dataset.m, v = b.dataset.v, list = selShapes();
-	if (m === 'edit') { const id = list[0] && list[0].id; closeMenu(); if (id) startEdit(id); return; }
+	const m = b.dataset.m, v = b.dataset.v, list = selShapes(), lines = selLinks();
+	if (m === 'edit') { const id = (list[0] || lines[0] || {}).id; closeMenu(); if (id) startEdit(id); return; }
 	if (m === 'del') { closeMenu(); deleteSelected(); return; }
 	if (m === 'dup') { closeMenu(); duplicate(); return; }
 	if (menuBefore !== null) { pushUndo(menuBefore); menuBefore = null; }
@@ -1593,11 +1637,24 @@ function menuClick(e) {
 		const rest = doc.shapes.filter(s => !sel.has(s.id));
 		doc.shapes = m === 'front' ? [...rest, ...list] : [...list, ...rest];
 	});
+	// Lines
+	if (m === 'style') { lastLinkStyle = v; change(() => lines.forEach(l => { l.style = v; })); }
+	if (m === 'fromSide' || m === 'toSide' || m === 'start' || m === 'end') change(() => lines.forEach(l => { l[m] = v; }));
+	if (m === 'lcolor') change(() => lines.forEach(l => { l.color = v; }));
+	if (m === 'width') change(() => lines.forEach(l => { l.width = +v; }));
+	if (m === 'dashed') { const all = lines.every(l => l.dashed); change(() => lines.forEach(l => { l.dashed = !all; })); }
+	if (m === 'unbend') change(() => lines.forEach(l => { l.pts = []; }));
+	if (m === 'reverse') change(() => lines.forEach(l => {
+		[l.from, l.to] = [l.to, l.from]; [l.start, l.end] = [l.end, l.start]; [l.fromSide, l.toSide] = [l.toSide, l.fromSide];
+		l.pts = (l.pts || []).reverse();
+	}));
 	closeMenu();
 }
 
 canvas.addEventListener('contextmenu', e => {
 	e.preventDefault();
+	const ln = e.target.closest && e.target.closest('[data-link]');
+	if (ln && byId(ln.dataset.link)) { openLinkMenu(ln.dataset.link, e.clientX, e.clientY); return; }
 	const g = e.target.closest && e.target.closest('[data-shape]');
 	const id = g ? g.dataset.shape : shapeAt(toWorld(e));
 	if (id) openShapeMenu(id, e.clientX, e.clientY);
