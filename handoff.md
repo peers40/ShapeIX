@@ -240,6 +240,15 @@ when testing it there.
   (Esc or a click outside). `okToReplace()` does the check; `saveFile()` returns
   whether it saved. The app uses no browser alert/confirm boxes.
 
+- **Right-click menu on shapes** (`openShapeMenu()`, styled `.ctxMenu`): the
+  panel's shape settings except width and min height (edit text, shape type,
+  colour swatches, fill/border/text colours, text align, item marks, line under
+  the header, Y and N for diamonds), plus duplicate, to front/back and delete.
+  It acts on the selection; right-clicking a shape outside it selects that shape
+  only. Each choice is one undo step; the colour pickers change live and make
+  one undo step when the menu closes. Esc, a click outside, the wheel or leaving
+  the window closes it. Right-clicking empty space shows no menu.
+
 ## State at handoff
 
 - Everything above works and was checked in a browser:

@@ -1123,7 +1123,7 @@ canvas.addEventListener('pointerdown', e => {
 	commitPanel();
 	const now = performance.now();
 	const dbl = e.button === 0 && lastDown && now - lastDown.t < 450 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 6;
-	lastDown = dbl ? null : {t: now, x: e.clientX, y: e.clientY};
+	lastDown = dbl || e.button !== 0 ? null : {t: now, x: e.clientX, y: e.clientY};
 	if (dbl) { const t = e.target; setTimeout(() => onDouble(t, e), 0); return; }
 	const w = toWorld(e), t = e.target;
 	if (e.button === 1 || (e.button === 0 && spaceDown)) {
@@ -1494,6 +1494,116 @@ panel.addEventListener('click', e => {
 	if (act === 'align') alignSelected(b.dataset.how);
 	renderPanel();
 });
+
+// ---------- right-click menu on shapes ----------
+// The panel's shape settings (except width and min height) in a menu at the pointer. It acts on
+// the selection: right-clicking a shape outside the selection selects just that shape first.
+let menuEl = null, menuBefore = null;
+
+function closeMenu() {
+	if (!menuEl) return;
+	if (menuBefore !== null) { pushUndo(menuBefore); menuBefore = null; }
+	menuEl.remove(); menuEl = null;
+	document.removeEventListener('pointerdown', menuOutside, true);
+	document.removeEventListener('keydown', menuKey, true);
+	window.removeEventListener('blur', closeMenu);
+	renderPanel(); render();
+}
+function menuOutside(e) { if (menuEl && !menuEl.contains(e.target)) closeMenu(); }
+function menuKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(); } }
+
+function openShapeMenu(id, x, y) {
+	closeMenu();
+	finishEdit(); commitPanel();
+	if (!sel.has(id)) sel = new Set([id]);
+	sel = new Set([...sel].filter(k => doc.shapes.some(s => s.id === k)));   // shapes only
+	renderPanel(); render();
+	const list = selShapes();
+	if (!list.length) return;
+	const type = same(list, 'type'), align = same(list, 'align'), bullets = same(list, 'bullets');
+	const on = (cur, v) => cur === v ? ' on' : '';
+	const hex = (v, d) => /^#[0-9a-f]{6}$/i.test(v) ? v : d;
+	let h = `<div class="mHead">${list.length === 1 ? esc(list[0].header || TYPES[list[0].type].label) : list.length + ' shapes'}</div>`;
+	if (list.length === 1) h += `<button class="mItem" data-m="edit">Edit text<span class="mKey">Enter</span></button>`;
+	h += `<div class="mSep"></div><div class="mLabel">Shape</div><div class="mTypes">${Object.entries(TYPES).map(([k, t]) =>
+		`<button data-m="type" data-v="${k}" class="${on(type, k)}" title="${t.label}"><svg viewBox="0 0 26 18">${t.icon}</svg></button>`).join('')}</div>`;
+	h += `<div class="mLabel">Colour</div><div class="mSw">${COLORS.map((c, i) =>
+		`<button data-m="color" data-v="${i}" title="Colour ${i + 1}" style="background:${c.fill};border-color:${c.stroke}"></button>`).join('')}</div>`;
+	h += `<div class="mColors"><label>Fill<input type="color" data-mf="fill" value="${hex(same(list, 'fill'), '#ffffff')}"></label>
+		<label>Border<input type="color" data-mf="stroke" value="${hex(same(list, 'stroke'), '#475569')}"></label>
+		<label>Text<input type="color" data-mf="color" value="${hex(same(list, 'color'), '#0f172a')}"></label></div>`;
+	h += `<div class="mLabel">Text align</div><div class="mSeg">
+		<button data-m="align" data-v="center" class="${on(align, 'center')}">Centre</button><button data-m="align" data-v="left" class="${on(align, 'left')}">Left</button></div>`;
+	h += `<div class="mLabel">Item marks</div><div class="mSeg">
+		<button data-m="bullets" data-v="none" class="${on(bullets, 'none')}">None</button><button data-m="bullets" data-v="dot" class="${on(bullets, 'dot')}">• Dots</button><button data-m="bullets" data-v="num" class="${on(bullets, 'num')}">1. Numbers</button></div>`;
+	h += `<div class="mSep"></div><button class="mItem" data-m="divider"><span class="mTick">${list.every(s => s.divider) ? '✓' : ''}</span>Line under the header</button>`;
+	if (list.some(s => s.type === 'diamond'))
+		h += `<button class="mItem" data-m="showYN"><span class="mTick">${list.every(s => s.type !== 'diamond' || s.showYN !== false) ? '✓' : ''}</span>Y and N at the corners</button>`;
+	h += `<div class="mSep"></div>
+		<button class="mItem" data-m="dup">Duplicate<span class="mKey">Ctrl+D</span></button>
+		<button class="mItem" data-m="front">To front</button><button class="mItem" data-m="back">To back</button>
+		<div class="mSep"></div><button class="mItem danger" data-m="del">Delete<span class="mKey">Del</span></button>`;
+	menuEl = document.createElement('div');
+	menuEl.className = 'ctxMenu';
+	menuEl.setAttribute('role', 'menu');
+	menuEl.innerHTML = h;
+	document.body.appendChild(menuEl);
+	// Keep it inside the window: flip left or up when it would run off the edge.
+	const r = menuEl.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+	menuEl.style.left = Math.max(4, x + r.width > W - 4 ? x - r.width : x) + 'px';
+	menuEl.style.top = Math.max(4, y + r.height > H - 4 ? H - 4 - r.height : y) + 'px';
+	menuEl.addEventListener('click', menuClick);
+	menuEl.addEventListener('input', menuColor);
+	menuEl.addEventListener('contextmenu', e => e.preventDefault());
+	document.addEventListener('pointerdown', menuOutside, true);
+	document.addEventListener('keydown', menuKey, true);
+	window.addEventListener('blur', closeMenu);
+}
+
+// The three colour pickers change the drawing live; one undo step when the menu closes.
+function menuColor(e) {
+	const f = e.target.dataset.mf;
+	if (!f) return;
+	if (menuBefore === null) menuBefore = snap();
+	selShapes().forEach(s => { s[f] = e.target.value; });
+	render();
+}
+
+function menuClick(e) {
+	const b = e.target.closest('[data-m]');
+	if (!b) return;
+	const m = b.dataset.m, v = b.dataset.v, list = selShapes();
+	if (m === 'edit') { const id = list[0] && list[0].id; closeMenu(); if (id) startEdit(id); return; }
+	if (m === 'del') { closeMenu(); deleteSelected(); return; }
+	if (m === 'dup') { closeMenu(); duplicate(); return; }
+	if (menuBefore !== null) { pushUndo(menuBefore); menuBefore = null; }
+	if (m === 'type') { lastType = v; change(() => list.forEach(s => { s.type = v; })); }
+	if (m === 'color') {
+		const c = COLORS[+v];
+		lastColor = +v;
+		change(() => list.forEach(s => { if (s.type !== 'text') s.fill = c.fill; s.stroke = c.stroke; }));
+	}
+	if (m === 'align' || m === 'bullets') change(() => list.forEach(s => { s[m] = v; }));
+	if (m === 'divider') { const all = list.every(s => s.divider); change(() => list.forEach(s => { s.divider = !all; })); }
+	if (m === 'showYN') {
+		const ds = list.filter(s => s.type === 'diamond'), all = ds.every(s => s.showYN !== false);
+		change(() => ds.forEach(s => { s.showYN = !all; }));
+	}
+	if (m === 'front' || m === 'back') change(() => {
+		const rest = doc.shapes.filter(s => !sel.has(s.id));
+		doc.shapes = m === 'front' ? [...rest, ...list] : [...list, ...rest];
+	});
+	closeMenu();
+}
+
+canvas.addEventListener('contextmenu', e => {
+	e.preventDefault();
+	const g = e.target.closest && e.target.closest('[data-shape]');
+	const id = g ? g.dataset.shape : shapeAt(toWorld(e));
+	if (id) openShapeMenu(id, e.clientX, e.clientY);
+	else closeMenu();
+});
+canvas.addEventListener('wheel', () => closeMenu(), {passive: true});
 
 // ---------- header bar ----------
 $('#shapeBar').innerHTML = Object.entries(TYPES).map(([k, t]) =>
