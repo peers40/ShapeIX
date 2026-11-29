@@ -35,7 +35,18 @@ const COLORS = [
 const LINE_COLORS = ['#475569', '#2563eb', '#16a34a', '#ca8a04', '#ea580c', '#dc2626', '#9333ea', '#0f172a'];
 
 // ---------- state ----------
-let doc = null;                 // {version, title, shapes, links}
+// The file is a top-level diagram plus its sub-diagrams, stored side by side:
+// book = {title, shapes, links, subs: {id: {shapes, links}}}; a shape opens one with `sub: id`.
+// `doc` is the diagram on screen; the rest of the code reads and changes that.
+let book = null;
+let trail = [];                 // sub-diagram ids from the top level down to the one shown ([] = top)
+const views = new Map();        // trail key -> view, to come back to the same spot
+const here = () => trail.length ? book.subs[trail[trail.length - 1]] : book;
+const doc = {
+	get title() { return book.title; }, set title(v) { book.title = v; },
+	get shapes() { return here().shapes; }, set shapes(v) { here().shapes = v; },
+	get links() { return here().links; }, set links(v) { here().links = v; },
+};
 let view = {x: 80, y: 60, z: 1};
 let sel = new Set();            // ids of selected shapes and links
 let undoStack = [], redoStack = [];
@@ -66,7 +77,7 @@ const r1 = n => Math.round(n * 10) / 10;
 const byId = id => doc.shapes.find(s => s.id === id) || doc.links.find(l => l.id === id);
 const selShapes = () => doc.shapes.filter(s => sel.has(s.id));
 const selLinks = () => doc.links.filter(l => sel.has(l.id));
-const snap = () => JSON.stringify({title: doc.title, shapes: doc.shapes, links: doc.links});
+const snap = () => JSON.stringify({title: book.title, shapes: book.shapes, links: book.links, subs: book.subs});
 
 function toast(msg, kind = '') {
 	const t = document.createElement('div');
@@ -680,6 +691,21 @@ function shapeBody(s, L) {
 	}
 }
 
+// The small ⊞ on a shape that has a sub-diagram: inside the bottom-right corner of box-like
+// shapes, at the bottom-left of the others' box (clear of the Y and N and the blue dots).
+// Clicking it opens the sub-diagram.
+function badgeAt(s, L) {
+	const inside = ['rect', 'round', 'note', 'cylinder', 'text'].includes(s.type);
+	return inside ? [s.x + L.W - 20, s.y + L.H - 20] : [s.x - 6, s.y + L.H - 8];
+}
+function subBadge(s, L, forExport) {
+	if (!s.sub) return '';
+	const [x, y] = badgeAt(s, L), st = esc(s.stroke && s.stroke !== 'none' ? s.stroke : '#475569');
+	const icon = `<rect x="${r1(x)}" y="${r1(y)}" width="14" height="14" rx="3" fill="#ffffff" stroke="${st}" stroke-width="1.2"/>`
+		+ `<path d="M${r1(x + 7)} ${r1(y + 3.5)} V${r1(y + 10.5)} M${r1(x + 3.5)} ${r1(y + 7)} H${r1(x + 10.5)}" stroke="${st}" stroke-width="1.5"/>`;
+	return forExport ? icon : `<g class="subopen" data-open="${s.id}"><title>Open the sub-diagram</title>${icon}</g>`;
+}
+
 function shapeText(s, L) {
 	const col = esc(s.color || '#0f172a');
 	const left = s.align === 'left';
@@ -747,7 +773,7 @@ function ynSVG(s, L, forExport) {
 function shapeSVG(s, L, isSel, forExport) {
 	const typing = !forExport && editing && editing.id === s.id;
 	let h = shapeBody(s, L) + (typing ? '' : shapeText(s, L));
-	if (forExport) return `<g>${h}${ynSVG(s, L, true)}</g>`;
+	if (forExport) return `<g>${h}${ynSVG(s, L, true)}${subBadge(s, L, true)}</g>`;
 	if (isSel) {
 		h = `<rect x="${s.x - 5}" y="${s.y - 5}" width="${r1(L.W + 10)}" height="${r1(L.H + 10)}" rx="6" fill="none" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4 3"/>` + h;
 		h += `<rect data-handle="${s.id}" class="handle" x="${r1(s.x + L.W - 1)}" y="${r1(s.y + L.H - 1)}" width="9" height="9" rx="2"/>`;
@@ -756,7 +782,7 @@ function shapeSVG(s, L, isSel, forExport) {
 		const p = portPt(s, L, side);
 		h += `<circle class="port" data-port="${s.id}" data-side="${side}" cx="${r1(p[0])}" cy="${r1(p[1])}" r="5.5"/>`;
 	}
-	h += ynSVG(s, L, false);
+	h += ynSVG(s, L, false) + subBadge(s, L, false);
 	return `<g data-shape="${s.id}" class="${isSel ? 'sel' : ''}">${h}</g>`;
 }
 
@@ -827,13 +853,20 @@ function linkSVG(l, isSel, forExport) {
 	return `<g data-link="${l.id}"><path d="${d}" class="hit"/>${h}</g>`;
 }
 
-function render() {
+// Layout and line geometry of the diagram on screen.
+function prepare() {
 	LAY = new Map(doc.shapes.map(s => [s.id, layout(s)]));
 	GEOM = new Map(); ROUTES = new Map();
 	SPREAD = spreadEnds();
+}
+
+function render() {
+	prepare();
 	let h = '';
 	for (const s of doc.shapes) h += shapeSVG(s, LAY.get(s.id), sel.has(s.id), false);
-	for (const l of doc.links) h += linkSVG(l, sel.has(l.id), false);
+	// Selected lines last, so their rings, dots and end squares sit above every other line.
+	for (const l of doc.links) if (!sel.has(l.id)) h += linkSVG(l, false, false);
+	for (const l of doc.links) if (sel.has(l.id)) h += linkSVG(l, true, false);
 	world.innerHTML = h + temp;
 	world.setAttribute('transform', `translate(${r1(view.x)},${r1(view.y)}) scale(${view.z})`);
 	world.setAttribute('font-family', FONT);
@@ -846,6 +879,7 @@ function render() {
 	$('#saveState').textContent = fileHandle ? (dirty ? fileHandle.name + ' · not saved' : fileHandle.name + ' · saved') : (dirty ? 'kept in this browser' : '');
 	$('#saveState').classList.toggle('dirty', dirty && !!fileHandle);
 	placeEditor();
+	renderCrumbs();
 }
 
 // ---------- undo and storage ----------
@@ -853,7 +887,7 @@ function keepLocal() { try { localStorage.setItem(STORE, snap()); } catch (e) { 
 
 function pushUndo(before) {
 	if (before === snap()) return;
-	undoStack.push(before);
+	undoStack.push({s: before, trail: trail.slice()});
 	if (undoStack.length > 200) undoStack.shift();
 	redoStack = [];
 	keepLocal();
@@ -867,30 +901,46 @@ function change(fn) {
 	render();
 }
 
-function restore(text) {
-	const d = JSON.parse(text);
-	doc.title = d.title; doc.shapes = d.shapes; doc.links = d.links;
+function restore(step) {
+	const d = JSON.parse(step.s);
+	book = {title: d.title, shapes: d.shapes, links: d.links, subs: d.subs || {}};
+	const t = [];
+	for (const id of step.trail || []) { if (!book.subs[id]) break; t.push(id); }
+	if (t.join('/') !== trail.join('/')) { trail = t; sel = new Set(); fitOrRestoreView(); }
 	sel = new Set([...sel].filter(id => byId(id)));
-	$('#title').value = doc.title || '';
+	$('#title').value = book.title || '';
 }
 
 function undo() {
 	commitPanel();
 	if (!undoStack.length) return;
-	redoStack.push(snap()); restore(undoStack.pop());
+	const step = undoStack.pop();
+	redoStack.push({s: snap(), trail: step.trail}); restore(step);
 	keepLocal(); render(); renderPanel();
 }
 
 function redo() {
 	commitPanel();
 	if (!redoStack.length) return;
-	undoStack.push(snap()); restore(redoStack.pop());
+	const step = redoStack.pop();
+	undoStack.push({s: snap(), trail: step.trail}); restore(step);
 	keepLocal(); render(); renderPanel();
 }
 
-// Checks a loaded file and fills in anything missing.
+// Checks a loaded file and fills in anything missing. Returns a book (see the top of the file).
 function clean(d) {
 	if (!d || !Array.isArray(d.shapes)) throw new Error('This is not a ShapeIX diagram (no "shapes" list).');
+	const top = cleanDiagram(d), subs = {};
+	for (const [id, sd] of Object.entries(d.subs && typeof d.subs === 'object' ? d.subs : {})) {
+		try { if (sd && Array.isArray(sd.shapes)) subs[id] = cleanDiagram(sd); } catch (e) { /* skip a broken one */ }
+	}
+	const b = {version: 2, title: String(d.title || 'Diagram'), shapes: top.shapes, links: top.links, subs};
+	for (const dg of [b, ...Object.values(subs)]) for (const sh of dg.shapes) if (sh.sub && !subs[sh.sub]) delete sh.sub;
+	return pruneSubs(b);
+}
+
+// One diagram's shapes and links, checked.
+function cleanDiagram(d) {
 	const shapes = d.shapes.map(s => Object.assign(newShape(TYPES[s.type] ? s.type : 'rect', 0, 0), s, {
 		type: TYPES[s.type] ? s.type : 'rect',
 		items: Array.isArray(s.items) ? s.items.map(String) : [],
@@ -907,11 +957,35 @@ function clean(d) {
 			toSide: SIDE_NAMES.includes(l.toSide) ? l.toSide : 'auto',
 			labelT: isFinite(l.labelT) && l.labelT !== null ? Math.max(0, Math.min(1, +l.labelT)) : undefined,
 		}));
-	return {version: 1, title: String(d.title || 'Diagram'), shapes, links};
+	return {shapes, links};
 }
 
+// Every diagram in the book: [{id (null for the top level), dg, depth}], parents before children,
+// each in the order of the shapes that open them.
+function allDiagrams(b = book) {
+	const out = [], seen = new Set();
+	const walk = (id, dg, depth) => {
+		out.push({id, dg, depth});
+		for (const sh of dg.shapes) if (sh.sub && b.subs[sh.sub] && !seen.has(sh.sub)) { seen.add(sh.sub); walk(sh.sub, b.subs[sh.sub], depth + 1); }
+	};
+	walk(null, b, 0);
+	return out;
+}
+// Drops sub-diagrams no shape opens any more (after a delete, say). Returns the book.
+function pruneSubs(b = book) {
+	const keep = new Set(allDiagrams(b).map(e => e.id).filter(Boolean));
+	for (const id of Object.keys(b.subs)) if (!keep.has(id)) delete b.subs[id];
+	return b;
+}
+// The shape that opens sub-diagram `id`, and the diagram that shape is in.
+function opener(id) {
+	for (const e of allDiagrams()) { const sh = e.dg.shapes.find(x => x.sub === id); if (sh) return {shape: sh, in: e.id}; }
+	return null;
+}
+const subName = id => { const o = opener(id); return o ? (o.shape.header || TYPES[o.shape.type].label).split('\n')[0] : 'Sub-diagram'; };
+
 function loadDoc(d, handle = null) {
-	doc = clean(d);
+	book = clean(d); trail = []; views.clear();
 	sel = new Set(); undoStack = []; redoStack = [];
 	fileHandle = handle;
 	savedSnap = handle ? snap() : null;
@@ -920,7 +994,10 @@ function loadDoc(d, handle = null) {
 }
 
 function fileText() {
-	return JSON.stringify({version: 1, app: 'ShapeIX', title: doc.title, shapes: doc.shapes, links: doc.links}, null, '\t') + '\n';
+	pruneSubs();
+	const out = {version: 2, app: 'ShapeIX', title: book.title, shapes: book.shapes, links: book.links};
+	if (Object.keys(book.subs).length) out.subs = book.subs;
+	return JSON.stringify(out, null, '\t') + '\n';
 }
 
 function fileName(ext) { return (doc.title || 'diagram').replace(/[\\/:*?"<>|]+/g, '-').trim() + ext; }
@@ -989,7 +1066,7 @@ function ask(title, text, buttons) {
 // Resolves true when it is fine to go on.
 async function okToReplace(title) {
 	commitPanel();
-	if (!doc.shapes.length || savedSnap === snap()) return true;
+	if (!book.shapes.length || savedSnap === snap()) return true;
 	const name = doc.title || 'This diagram';
 	const v = await ask(title, `"${name}" has changes that are not saved to a file.`, [
 		{label: 'Save first', value: 'save', kind: 'primary'},
@@ -1111,12 +1188,19 @@ function addShape(type, at) {
 	return s;
 }
 
-function deleteSelected() {
+function deleteSelected(sure = false) {
 	if (!sel.size) return;
+	const n = selShapes().reduce((k, s) => k + (s.sub ? countShapes(s.sub) : 0), 0);
+	if (n && !sure) {
+		ask('Delete with sub-diagrams?', `The selection has sub-diagrams with ${n} shape${n > 1 ? 's' : ''} in them; they are deleted too. Undo brings everything back.`,
+			[{label: 'Delete', value: 'yes', kind: 'danger'}, {label: 'Cancel', value: null}]).then(v => { if (v === 'yes') deleteSelected(true); });
+		return;
+	}
 	change(() => {
 		doc.shapes = doc.shapes.filter(s => !sel.has(s.id));
 		const ids = new Set(doc.shapes.map(s => s.id));
 		doc.links = doc.links.filter(l => !sel.has(l.id) && ids.has(l.from) && ids.has(l.to));
+		pruneSubs();
 	});
 	sel = new Set(); render(); renderPanel();
 }
@@ -1125,7 +1209,8 @@ function copySelected() {
 	const shapes = selShapes();
 	if (!shapes.length) return false;
 	const ids = new Set(shapes.map(s => s.id));
-	clipboard = JSON.stringify({shapes, links: doc.links.filter(l => ids.has(l.from) && ids.has(l.to))});
+	const copies = JSON.parse(JSON.stringify(shapes));
+	clipboard = JSON.stringify({shapes: copies, links: doc.links.filter(l => ids.has(l.from) && ids.has(l.to)), subs: cloneSubs(copies, book.subs)});
 	return true;
 }
 
@@ -1134,8 +1219,9 @@ function paste() {
 	const c = JSON.parse(clipboard), map = {};
 	for (const s of c.shapes) { map[s.id] = uid('s'); s.id = map[s.id]; s.x += 30; s.y += 30; }
 	for (const l of c.links) { l.id = uid('l'); l.from = map[l.from]; l.to = map[l.to]; l.pts = (l.pts || []).map(p => [p[0] + 30, p[1] + 30]); }
-	change(() => { doc.shapes.push(...c.shapes); doc.links.push(...c.links); });
 	clipboard = JSON.stringify(c);          // the next paste lands further on
+	const subs = cloneSubs(c.shapes, c.subs || {});
+	change(() => { Object.assign(book.subs, subs); doc.shapes.push(...c.shapes); doc.links.push(...c.links); });
 	sel = new Set(c.shapes.map(s => s.id)); render(); renderPanel();
 }
 
@@ -1227,6 +1313,7 @@ function copyForDrag() {
 	const shapes = selShapes(), map = {};
 	const copies = shapes.map(s => { const c = JSON.parse(JSON.stringify(s)); c.id = map[s.id] = uid('s'); return c; });
 	const links = doc.links.filter(l => map[l.from] && map[l.to]).map(l => Object.assign(JSON.parse(JSON.stringify(l)), {id: uid('l'), from: map[l.from], to: map[l.to]}));
+	Object.assign(book.subs, cloneSubs(copies, book.subs));
 	doc.shapes.push(...copies); doc.links.push(...links);
 	sel = new Set(copies.map(s => s.id));
 }
@@ -1317,6 +1404,10 @@ canvas.addEventListener('pointerdown', e => {
 	} else if (t.closest('[data-addbend]')) {
 		const el = t.closest('[data-addbend]'), id = el.dataset.addbend, g = GEOM.get(id), hd = g && g.handles[+el.dataset.i];
 		if (hd) drag = {kind: 'bend', id, add: hd, before: snap(), sx: w.x, sy: w.y, moved: false};
+	} else if (t.closest('[data-open]')) {
+		const id = t.closest('[data-open]').dataset.open;
+		setTimeout(() => openSub(id), 0);
+		return;
 	} else if (t.closest('[data-label]')) {
 		const id = t.closest('[data-label]').dataset.label;
 		if (!sel.has(id)) { sel = new Set([id]); renderPanel(); }
@@ -1559,6 +1650,7 @@ document.addEventListener('keydown', e => {
 	if (mod && (e.key === '\\' || e.code === 'Backslash' || e.code === 'IntlBackslash')) { e.preventDefault(); ui.panel = !ui.panel; applyUI(); return; }
 	if (typing(e)) { if (e.key === 'Escape') e.target.blur(); return; }
 	if (e.key === ' ') { spaceDown = true; e.preventDefault(); return; }
+	if (trail.length && ((e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowUp')) || (e.key === 'Backspace' && !sel.size))) { e.preventDefault(); goUp(); return; }
 	if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
 	if (mod && k === 'y') { e.preventDefault(); redo(); return; }
 	if (mod && k === 'a') { e.preventDefault(); sel = new Set(doc.shapes.map(s => s.id)); render(); renderPanel(); return; }
@@ -1652,7 +1744,9 @@ function renderPanel() {
 		}
 		h += `<div class="row"><button data-act="dup">Duplicate</button><button data-act="del" class="danger">Delete</button></div></div>`;
 	} else {
-		h += `<div class="sec"><h2>Diagram</h2><div class="hint">${doc.shapes.length} shapes, ${doc.links.length} connections.</div>
+		h += `<div class="sec"><h2>${trail.length ? 'Sub-diagram' : 'Diagram'}</h2>`
+			+ (trail.length ? `<div class="hint">Inside <b>${esc(subName(trail[trail.length - 1]))}</b>. <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back.</div><div class="row"><button data-act="up">↑ Back to ${esc(trail.length > 1 ? subName(trail[trail.length - 2]) : 'the top level')}</button></div>` : '')
+			+ `<div class="hint">${doc.shapes.length} shapes, ${doc.links.length} connections.</div>
 			<div class="f"><label>New connections are drawn</label><select id="defStyle">${opt('straight', lastLinkStyle, 'Straight')}${opt('elbow', lastLinkStyle, 'With right angles')}${opt('curve', lastLinkStyle, 'Curved')}</select></div></div>`;
 	}
 	h += `<div class="sec"><details id="howTo"${ui.help ? ' open' : ''}><summary>How to</summary><div class="hint"><ul>
@@ -1660,6 +1754,7 @@ function renderPanel() {
 		<li>Double-click a shape (or press <kbd>Enter</kbd>) to type in it: the first line is the header, the next lines are items. <kbd>Esc</kbd> or a click outside finishes.</li>
 		<li>Drag a blue <b>●</b> onto another shape to connect them; the line leaves by that dot's side, and drop it on a dot to pick the side it arrives at. Drop it on empty space to pick a new shape there, already connected. Lines go around shapes; select one and drag its small rings to bend it, drag an end square onto another shape to reconnect it, or drag its label along it.</li>
 		<li><kbd>Ctrl</kbd>+<kbd>→</kbd> (or another arrow) adds a connected shape on that side of the selected one.</li>
+		<li>A shape can hold a sub-diagram: right-click it and pick <b>Create sub-diagram</b>, or select several shapes and pick <b>Move into a sub-diagram</b>. Click the ⊞ on a shape to open it; <kbd>Alt</kbd>+<kbd>←</kbd> or the path at the top goes back.</li>
 		<li><kbd>Ctrl</kbd>+drag a shape to copy it. Red guides show when it lines up with another shape; hold <kbd>Alt</kbd> to move freely.</li>
 		<li>Drag empty space to move around, wheel to zoom, <kbd>Shift</kbd>+drag to select several.</li>
 		<li>Right-click a shape or line for its settings, or empty space for the file, export, grid and undo commands. The same commands are in the File, Edit and View menus.</li>
@@ -1734,6 +1829,7 @@ panel.addEventListener('click', e => {
 	}));
 	if (act === 'unbend') change(() => selLinks().forEach(l => { l.pts = []; }));
 	if (act === 'align') alignSelected(b.dataset.how);
+	if (act === 'up') { goUp(); return; }
 	renderPanel();
 });
 
@@ -1783,6 +1879,10 @@ function openShapeMenu(id, x, y) {
 	h += `<div class="mSep"></div><button class="mItem" data-m="divider"><span class="mTick">${list.every(s => s.divider) ? '✓' : ''}</span>Line under the header</button>`;
 	if (list.some(s => s.type === 'diamond'))
 		h += `<button class="mItem" data-m="showYN"><span class="mTick">${list.every(s => s.type !== 'diamond' || s.showYN !== false) ? '✓' : ''}</span>Y and N at the corners</button>`;
+	h += '<div class="mSep"></div>';
+	if (list.length === 1 && list[0].sub) h += `<button class="mItem" data-m="subopen">⊞ Open sub-diagram</button><button class="mItem" data-m="subdel">Remove sub-diagram…</button>`;
+	else if (list.length === 1) h += `<button class="mItem" data-m="subnew">⊞ Create sub-diagram</button>`;
+	if (list.length > 1) h += `<button class="mItem" data-m="subwrap">⊞ Move into a sub-diagram</button>`;
 	h += `<div class="mSep"></div>
 		<button class="mItem" data-m="dup">Duplicate<span class="mKey">Ctrl+D</span></button>
 		<button class="mItem" data-m="front">To front</button><button class="mItem" data-m="back">To back</button>
@@ -1871,6 +1971,12 @@ function menuClick(e) {
 	if (m === 'qadd') { const q = quick; closeMenu(); if (q) placeConnected(q.from, q.side, v, q.at); return; }
 	if (m === 'edit') { const id = (list[0] || lines[0] || {}).id; closeMenu(); if (id) startEdit(id); return; }
 	if (m === 'del') { closeMenu(); deleteSelected(); return; }
+	if (m === 'subopen' || m === 'subnew' || m === 'subdel') {
+		const id = list[0] && list[0].id; closeMenu();
+		if (id) ({subopen: openSub, subnew: createSub, subdel: removeSub})[m](id);
+		return;
+	}
+	if (m === 'subwrap') { closeMenu(); moveIntoSub(); return; }
 	if (m === 'dup') { closeMenu(); duplicate(); return; }
 	if (menuBefore !== null) { pushUndo(menuBefore); menuBefore = null; }
 	if (m === 'type') { lastType = v; change(() => list.forEach(s => { s.type = v; })); }
@@ -1913,6 +2019,104 @@ function openCanvasMenu(x, y) {
 		+ '<div class="mSep"></div>' + mItem('undo', 'Undo', 'Ctrl+Z', !undoStack.length) + mItem('redo', 'Redo', 'Ctrl+Y', !redoStack.length);
 	showMenu(h, x, y);
 }
+
+// ---------- sub-diagrams ----------
+const trailKey = () => trail.join('/') || 'top';
+function fitOrRestoreView() { const v = views.get(trailKey()); if (v) { view = Object.assign({}, v); render(); } else fit(); }
+
+// Show another level. t: the new trail (ids from the top level down).
+function goTo(t) {
+	finishEdit(); closeMenu(); commitPanel();
+	views.set(trailKey(), Object.assign({}, view));
+	trail = t; sel = new Set();
+	fitOrRestoreView(); renderPanel();
+}
+function openSub(shapeId) { const s = byId(shapeId); if (s && s.sub && book.subs[s.sub]) goTo([...trail, s.sub]); }
+function goUp() { if (trail.length) goTo(trail.slice(0, -1)); }
+
+function createSub(shapeId) {
+	const s = byId(shapeId);
+	if (!s || s.sub) return;
+	const id = uid('d');
+	change(() => { book.subs[id] = {shapes: [], links: []}; s.sub = id; });
+	goTo([...trail, id]);
+	toast(`Sub-diagram of "${subName(id)}". Alt+← or the path at the top goes back.`);
+}
+
+async function removeSub(shapeId) {
+	const s = byId(shapeId);
+	if (!s || !s.sub) return;
+	const n = countShapes(s.sub);
+	if (n) {
+		const v = await ask('Remove the sub-diagram?', `The sub-diagram of "${subName(s.sub)}" and the ${n} shape${n > 1 ? 's' : ''} in it are deleted. Undo brings them back.`,
+			[{label: 'Remove', value: 'yes', kind: 'danger'}, {label: 'Cancel', value: null}]);
+		if (v !== 'yes') return;
+	}
+	change(() => { delete s.sub; pruneSubs(); });
+	renderPanel();
+}
+
+// Shapes in a sub-diagram and in everything under it.
+function countShapes(id) {
+	const dg = book.subs[id];
+	return dg ? dg.shapes.reduce((n, sh) => n + 1 + (sh.sub ? countShapes(sh.sub) : 0), 0) : 0;
+}
+
+// Copies of the sub-diagrams (taken from `src`) under these shapes, all levels, with new ids; the
+// shapes are pointed at the copies. Returns the copies, to be added to book.subs.
+function cloneSubs(shapes, src) {
+	const out = {};
+	const walk = list => {
+		for (const sh of list) {
+			if (!sh.sub) continue;
+			if (!src[sh.sub]) { delete sh.sub; continue; }
+			const copy = JSON.parse(JSON.stringify(src[sh.sub])), id = uid('d');
+			sh.sub = id; out[id] = copy;
+			walk(copy.shapes);
+		}
+	};
+	walk(shapes);
+	return out;
+}
+
+// The selected shapes (and the lines between them) go into a new sub-diagram; one new shape takes
+// their place, and lines that went in or out of the group now attach to it.
+function moveIntoSub() {
+	const shapes = selShapes();
+	if (!shapes.length) return;
+	const ids = new Set(shapes.map(s => s.id));
+	let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+	for (const s of shapes) { const L = LAY.get(s.id); x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y); x1 = Math.max(x1, s.x + L.W); y1 = Math.max(y1, s.y + L.H); }
+	const P = newShape('round', 0, 0), LP = layout(P);
+	P.header = 'Sub-process';
+	P.x = Math.round(((x0 + x1) / 2 - LP.W / 2) / GRID) * GRID; P.y = Math.round(((y0 + y1) / 2 - LP.H / 2) / GRID) * GRID;
+	const id = uid('d');
+	change(() => {
+		const inner = doc.links.filter(l => ids.has(l.from) && ids.has(l.to));
+		const keep = doc.links.filter(l => !ids.has(l.from) && !ids.has(l.to));
+		for (const l of doc.links.filter(l => ids.has(l.from) !== ids.has(l.to))) {
+			if (ids.has(l.from)) { l.from = P.id; l.fromSide = 'auto'; } else { l.to = P.id; l.toSide = 'auto'; }
+			l.pts = [];
+			if (!keep.some(k => k.from === l.from && k.to === l.to)) keep.push(l);
+		}
+		book.subs[id] = {shapes, links: inner};
+		P.sub = id;
+		doc.shapes = [...doc.shapes.filter(s => !ids.has(s.id)), P];
+		doc.links = keep;
+	});
+	sel = new Set([P.id]); render(); renderPanel();
+	startEdit(P.id, true);
+}
+
+// The path at the top: ⌂ Top › Order process › Payment (the last one is where you are).
+function renderCrumbs() {
+	const el = $('#crumbs');
+	el.hidden = !trail.length;
+	if (!trail.length) { el.innerHTML = ''; return; }
+	el.innerHTML = `<button data-go="0" title="Back to the top level">⌂ Top</button>` + trail.map((id, i) => '<span>›</span>'
+		+ (i === trail.length - 1 ? `<b>${esc(subName(id))}</b>` : `<button data-go="${i + 1}">${esc(subName(id))}</button>`)).join('');
+}
+$('#crumbs').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) goTo(trail.slice(0, +b.dataset.go)); });
 
 // ---------- menu bar ----------
 const mItem = (m, label, key = '', off = false) => `<button class="mItem" data-m="${m}"${off ? ' disabled' : ''}><span class="mTick"></span>${label}${key ? `<span class="mKey">${key}</span>` : ''}</button>`;
@@ -1973,8 +2177,8 @@ $('#title').addEventListener('blur', () => commitPanel());
 async function newDiagram() {
 	finishEdit();
 	if (!await okToReplace('Start a new diagram?')) return;
-	const before = snap();
-	doc = {version: 1, title: 'Untitled diagram', shapes: [], links: []};
+	const before = {s: snap(), trail: trail.slice()};
+	book = {version: 2, title: 'Untitled diagram', shapes: [], links: [], subs: {}}; trail = []; views.clear();
 	fileHandle = null; savedSnap = null; sel = new Set();
 	undoStack.push(before); redoStack = [];
 	$('#title').value = doc.title;
@@ -2153,7 +2357,7 @@ function sample() {
 (function start() {
 	let d = null;
 	try { d = JSON.parse(localStorage.getItem(STORE)); } catch (e) { d = null; }
-	try { doc = clean(d || sample()); } catch (e) { doc = clean(sample()); }
+	try { book = clean(d || sample()); } catch (e) { book = clean(sample()); }
 	$('#title').value = doc.title;
 	applyUI(); renderPanel();
 	requestAnimationFrame(fit);

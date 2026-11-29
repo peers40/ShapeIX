@@ -8,6 +8,7 @@ items, joined by lines that route around other shapes.
 - Smart guides while moving, lines that keep apart, labels you can slide along a line
 - Drop a line on empty space (or press Ctrl+arrow) to add a connected shape
 - File, Edit and View menus, right-click menus, full screen (F11)
+- Sub-diagrams: open a shape to see the diagram behind it, any number of levels; exported to PowerPoint as linked slides
 - Type directly on shapes and lines
 - Decision diamonds with movable Y and N labels
 - Ctrl+drag to copy, undo and redo, snap to grid

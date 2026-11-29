@@ -48,6 +48,10 @@ header.top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padd
 .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
 .grow { flex: 1; }
 #saveState { font-size: 12px; color: var(--muted); }
+.crumbs { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.crumbs button { background: transparent; border-color: transparent; padding: 3px 7px; color: var(--accent); }
+.crumbs button:hover { border-color: var(--line-2); background: var(--panel-2); }
+.crumbs b { color: var(--text); padding: 0 4px; }
 #saveState.dirty { color: var(--warn); }
 .shapes { display: flex; gap: 3px; }
 .shapes button { padding: 4px 6px; display: grid; place-items: center; }
@@ -78,6 +82,8 @@ body.fs .layout { grid-template-columns: minmax(0, 1fr); }
 #canvas .endh:hover { fill: #2563eb; }
 #canvas .yn { cursor: grab; }
 #canvas .label { cursor: move; }
+#canvas .subopen { cursor: pointer; }
+#canvas .subopen:hover rect { fill: #dbeafe; }
 #canvas .label:hover rect { stroke: #2563eb; stroke-width: 1; }
 #canvas .yn:hover circle { fill: rgba(37, 99, 235, .12); }
 #editor { position: absolute; left: 0; top: 0; transform-origin: 0 0; z-index: 5; min-width: 16px; min-height: 18px;
@@ -165,6 +171,7 @@ body.dropping #dropCover { display: grid; }
   <nav class="menubar" id="menubar"><button data-menu="file">File</button><button data-menu="edit">Edit</button><button data-menu="view">View</button></nav>
   <span class="sep"></span>
   <input id="title" type="text" title="Diagram name (also the file name)">
+  <nav id="crumbs" class="crumbs" hidden></nav>
   <span id="saveState"></span>
   <span class="sep"></span>
   <div class="shapes" id="shapeBar"></div>

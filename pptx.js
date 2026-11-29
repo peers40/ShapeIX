@@ -55,7 +55,8 @@ const rels = list => XML + '<Relationships xmlns="http://schemas.openxmlformats.
 	+ list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${type.startsWith('http') ? type : REL + type}" Target="${target}"/>`).join('') + '</Relationships>';
 const EMPTY_TREE = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
 
-function pptxParts(slideTree, title) {
+// slides: [{tree, links: [[rId, 'slideN.xml']]}] in order.
+function pptxParts(slides, title) {
 	const CT = 'application/vnd.openxmlformats-officedocument.';
 	const clr = (n, v) => `<a:${n}><a:srgbClr val="${v}"/></a:${n}>`;
 	const theme = XML + `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="ShapeIX"><a:themeElements>`
@@ -75,9 +76,9 @@ function pptxParts(slideTree, title) {
 		+ `<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>`
 		+ `<p:txStyles><p:titleStyle>${lvl(4400)}</p:titleStyle><p:bodyStyle>${lvl(1800)}</p:bodyStyle><p:otherStyle>${lvl(1800)}</p:otherStyle></p:txStyles></p:sldMaster>`;
 	const layout = XML + `<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${EMPTY_TREE}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
-	const slide = XML + `<p:sld ${NS}><p:cSld><p:spTree>${EMPTY_TREE}${slideTree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+	const slideXMLs = slides.map(sl => XML + `<p:sld ${NS}><p:cSld><p:spTree>${EMPTY_TREE}${sl.tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
 	const pres = XML + `<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>`
-		+ `<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="${SLIDE_W}" cy="${SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
+		+ `<p:sldIdLst>${slides.map((sl, i) => `<p:sldId id="${256 + i}" r:id="rIdS${i + 1}"/>`).join('')}</p:sldIdLst><p:sldSz cx="${SLIDE_W}" cy="${SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
 	const core = XML + `<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`
 		+ `<dc:title>${esc(title)}</dc:title><dc:creator>ShapeIX</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${new Date().toISOString().slice(0, 19)}Z</dcterms:created></cp:coreProperties>`;
 	const types = XML + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
@@ -85,7 +86,7 @@ function pptxParts(slideTree, title) {
 		+ `<Override PartName="/ppt/presentation.xml" ContentType="${CT}presentationml.presentation.main+xml"/>`
 		+ `<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${CT}presentationml.slideMaster+xml"/>`
 		+ `<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${CT}presentationml.slideLayout+xml"/>`
-		+ `<Override PartName="/ppt/slides/slide1.xml" ContentType="${CT}presentationml.slide+xml"/>`
+		+ slides.map((sl, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${CT}presentationml.slide+xml"/>`).join('')
 		+ `<Override PartName="/ppt/theme/theme1.xml" ContentType="${CT}theme+xml"/>`
 		+ `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`;
 	return [
@@ -94,14 +95,17 @@ function pptxParts(slideTree, title) {
 			['rId2', 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'docProps/core.xml']])],
 		['docProps/core.xml', core],
 		['ppt/presentation.xml', pres],
-		['ppt/_rels/presentation.xml.rels', rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId2', 'slide', 'slides/slide1.xml'], ['rId3', 'theme', 'theme/theme1.xml']])],
+		['ppt/_rels/presentation.xml.rels', rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId3', 'theme', 'theme/theme1.xml'],
+			...slides.map((sl, i) => [`rIdS${i + 1}`, 'slide', `slides/slide${i + 1}.xml`])])],
 		['ppt/slideMasters/slideMaster1.xml', master],
 		['ppt/slideMasters/_rels/slideMaster1.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']])],
 		['ppt/slideLayouts/slideLayout1.xml', layout],
 		['ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']])],
-		['ppt/slides/slide1.xml', slide],
-		['ppt/slides/_rels/slide1.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']])],
 		['ppt/theme/theme1.xml', theme],
+		...slides.flatMap((sl, i) => [
+			[`ppt/slides/slide${i + 1}.xml`, slideXMLs[i]],
+			[`ppt/slides/_rels/slide${i + 1}.xml.rels`, rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...sl.links.map(([id, target]) => [id, 'slide', target])])],
+		]),
 	];
 }
 
@@ -116,8 +120,9 @@ const SITE = {
 const PRESET = {rect: 'rect', round: 'roundRect', ellipse: 'ellipse', circle: 'ellipse', diamond: 'diamond', text: 'rect'};
 const siteOf = (type, side) => (PRESET[type] ? (PRESET[type] === 'ellipse' ? SITE.ellipse : SITE.rect) : SITE.custom)[side];
 
-function slideXML(sc, ox, oy, bx, by) {
-	let nextId = 2;
+// jump: shape id -> rId of the slide its sub-diagram is on (clicking it in a slide show goes there).
+function slideXML(sc, ox, oy, bx, by, jump = new Map(), firstId = 2) {
+	let nextId = firstId;
 	const E = v => Math.round(v * EMU_PX * sc);               // a length in px -> EMU
 	const X = x => ox + E(x - bx), Y = y => oy + E(y - by);    // a drawing point -> slide EMU
 	const hex = (v, d) => /^#[0-9a-f]{6}$/i.test(v || '') ? v.slice(1).toUpperCase() : d;
@@ -172,7 +177,8 @@ function slideXML(sc, ox, oy, bx, by) {
 		const top = s.type === 'cylinder' ? E(2 * CYL) : 0;
 		const body = `<p:txBody><a:bodyPr wrap="square" lIns="${E(inset)}" tIns="${top}" rIns="${E(inset)}" bIns="0" anchor="ctr" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody>`;
 		const name = (s.header || TYPES[s.type].label).split('\n')[0].slice(0, 60);
-		const main = `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
+		const link = jump.has(s.id) ? `<a:hlinkClick r:id="${jump.get(s.id)}" action="ppaction://hlinksldjump"/>` : '';
+		const main = `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(name)}">${link}</p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
 			+ `<p:spPr>${xfrm(X(s.x), Y(s.y), w, h)}${geom}${fill}${line}</p:spPr>${body}</p:sp>`;
 
 		// Extras that belong to the shape: the line under the header and a diamond's Y and N.
@@ -186,6 +192,12 @@ function slideXML(sc, ox, oy, bx, by) {
 			const did = nextId++;
 			extras.push({x0: a, y0: yd, x1: b, y1: yd, xml: `<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="${did}" name="Header line ${did}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>`
 				+ `<p:spPr>${xfrm(X(a), Y(yd), E(b - a), 0)}<a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:ln w="${E(1)}">${fillXML(c, alpha)}</a:ln></p:spPr></p:cxnSp>`});
+		}
+		if (s.sub && jump.has(s.id)) {
+			const [bx0, by0] = badgeAt(s, L), bid = nextId++, c = hex(s.stroke, '475569');
+			extras.push({x0: bx0, y0: by0, x1: bx0 + 14, y1: by0 + 14, xml: `<p:sp><p:nvSpPr><p:cNvPr id="${bid}" name="Open sub-diagram ${bid}"><a:hlinkClick r:id="${jump.get(s.id)}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>`
+				+ `<p:spPr>${xfrm(X(bx0), Y(by0), E(14), E(14))}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fillXML('FFFFFF')}<a:ln w="${E(1.2)}">${fillXML(c)}</a:ln></p:spPr>`
+				+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr algn="ctr"/>${run('+', 13, c, true)}</a:p></p:txBody></p:sp>`});
 		}
 		if (s.type === 'diamond' && s.showYN !== false) for (const k of ['Y', 'N']) {
 			const p = ynPos(s, L, s.yn[k]);
@@ -223,7 +235,7 @@ function slideXML(sc, ox, oy, bx, by) {
 			tree += textBox('Label', m[0], m[1], w, hh, lines, 12, hex(l.color, '475569'), false, true);
 		}
 	}
-	return tree;
+	return {tree, nextId};
 
 	// Connectors are placed in EMU of the drawing (scaled), relative to (bx, by); see above.
 	function connectorFor(l, a, LA, b, LB) {
@@ -324,15 +336,63 @@ function customGeom(s, L, w, h) {
 }
 
 // ---------- export ----------
+// One slide per diagram: the top level first, then each sub-diagram, parents before children.
+// A shape with a sub-diagram jumps to its slide in a slide show; each sub-slide shows its path
+// and a Back link to the slide above it.
 function buildPPTX() {
 	commitPanel();
-	render();
-	const b = drawingBounds();
-	if (!b) return null;
-	// Fit the drawing on a 16:9 slide, never larger than on screen (100%), centred.
-	const sc = Math.min(1, SLIDE_W / (b.w * EMU_PX), SLIDE_H / (b.h * EMU_PX));
-	const ox = Math.round((SLIDE_W - b.w * EMU_PX * sc) / 2), oy = Math.round((SLIDE_H - b.h * EMU_PX * sc) / 2);
-	return zipFiles(pptxParts(slideXML(sc, ox, oy, b.x, b.y), doc.title || 'Diagram'));
+	const keep = trail.slice();
+	// Every diagram with its trail (ids from the top level down), in slide order.
+	const list = [];
+	const walk = (t, dg) => {
+		list.push({t, dg});
+		for (const sh of dg.shapes) if (sh.sub && book.subs[sh.sub]) walk([...t, sh.sub], book.subs[sh.sub]);
+	};
+	walk([], book);
+	const slideOf = new Map(list.map((e, i) => [e.t.join('/'), i]));
+	if (!book.shapes.length) return null;
+	const TOP = 620000;   // room for the path and Back link on sub-slides
+	const slides = [];
+	try {
+		list.forEach((e, i) => {
+			trail = e.t;
+			prepare();
+			const links = [], jump = new Map();
+			let n = 2;
+			const linkTo = k => { const id = 'rId' + n++; links.push([id, `slide${k + 1}.xml`]); return id; };
+			for (const sh of doc.shapes) if (sh.sub && book.subs[sh.sub]) jump.set(sh.id, linkTo(slideOf.get([...e.t, sh.sub].join('/'))));
+			const top = e.t.length ? TOP : 0;
+			let tree = '', next = 2;
+			const b = drawingBounds();
+			if (b) {
+				const sc = Math.min(1, SLIDE_W / (b.w * EMU_PX), (SLIDE_H - top) / (b.h * EMU_PX));
+				const ox = Math.round((SLIDE_W - b.w * EMU_PX * sc) / 2), oy = Math.round(top + (SLIDE_H - top - b.h * EMU_PX * sc) / 2);
+				const r = slideXML(sc, ox, oy, b.x, b.y, jump);
+				tree = r.tree; next = r.nextId;
+			}
+			if (e.t.length) {
+				const path = ['Top', ...e.t.map(subName)].join('  ›  ');
+				const back = linkTo(slideOf.get(e.t.slice(0, -1).join('/')));
+				const up = e.t.length > 1 ? subName(e.t[e.t.length - 2]) : 'the top level';
+				tree += titleBox(next++, 380000, 200000, SLIDE_W - 2900000, 360000, path + (b ? '' : '   (empty)'), 1600, '334155', true, '')
+					+ titleBox(next++, SLIDE_W - 2500000, 200000, 2120000, 360000, '↑ Back to ' + up, 1200, '2563EB', false, back, 'r');
+			}
+			slides.push({tree, links});
+		});
+	} finally {
+		trail = keep;
+		render();
+	}
+	return zipFiles(pptxParts(slides, book.title || 'Diagram'));
+}
+
+// A one-line text box for a slide's path or Back link (sizes in EMU, font size in 1/100 pt).
+function titleBox(id, x, y, w, h, text, sz, col, bold, link, algn = 'l') {
+	const hl = link ? `<a:hlinkClick r:id="${link}" action="ppaction://hlinksldjump"/>` : '';
+	return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${link ? 'Back' : 'Path'} ${id}">${hl}</p:cNvPr><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>`
+		+ `<p:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>`
+		+ `<p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"><a:noAutofit/></a:bodyPr><a:lstStyle/>`
+		+ `<a:p><a:pPr algn="${algn}"/><a:r><a:rPr lang="en-US" sz="${sz}"${bold ? ' b="1"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${col}"/></a:solidFill><a:latin typeface="Segoe UI"/></a:rPr><a:t>${esc(text)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 }
 
 function downloadPPTX() {

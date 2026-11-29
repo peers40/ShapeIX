@@ -321,6 +321,34 @@ when testing it there.
   F11 key and blocks real full screen, so there only the button and the menu
   work, inside the pane.
 
+- **Sub-diagrams.** A shape can open a diagram of its own, any number of levels
+  deep, all in one file.
+  - Model: `book = {title, shapes, links, subs: {id: {shapes, links}}}`; the top
+    level's shapes and links stay where version 1 had them, so old files load
+    unchanged. A shape opens a sub-diagram with `sub: id`; each sub-diagram
+    belongs to one shape (copies get their own copy, `cloneSubs()`). `trail` is
+    the list of sub-diagram ids from the top down to the one on screen; `doc` is
+    an object whose `shapes`/`links` read and write that diagram, so the rest of
+    the code did not change. `pruneSubs()` drops sub-diagrams no shape opens.
+    File `version` is now 2 (`subs` is written only when there are any).
+  - Undo steps are `{s: snapshot of the whole book, trail}`; undo and redo go
+    back to the level where the change was made. Each level keeps its own view.
+  - Opening: the ⊞ badge on the shape (`subBadge()`, `badgeAt()`), or the shape's
+    right-click menu (Open / Create / Remove sub-diagram; with several shapes
+    selected, Move into a sub-diagram, which puts them and the lines between them
+    in a new sub-diagram behind one new shape that takes over the outside lines).
+    Back: the path in the top bar (`renderCrumbs()`), Alt+Left/Up, Backspace
+    with nothing selected, or the button in the panel.
+  - Deleting a shape whose sub-diagram has shapes asks first.
+  - PPTX: one slide per diagram (top level first, then each sub-diagram, parents
+    before children). A shape with a sub-diagram, and its ⊞, jump to that slide in
+    a slide show; each sub-slide shows its path at the top and a "Back to ..."
+    link. SVG and PNG export the diagram on screen.
+  - Not yet: lines that go into the parent shape do not show up inside its
+    sub-diagram (entry and exit points).
+- Selected lines are drawn above all other lines, so their rings, bend dots and
+  end squares can always be grabbed where lines overlap.
+
 ## State at handoff
 
 - Everything above works and was checked in a browser:
@@ -362,16 +390,15 @@ when testing it there.
 
 ## Ideas for next steps
 
-- **Sub-diagrams** (being considered): open a shape to see the diagram under
-  it, several levels deep, all in one file; the PPTX export makes one slide per
-  diagram. See the advice given in the conversation of 2026-11-29.
+- **Sub-diagram entry and exit points**: show the lines that go into and out of
+  a parent shape inside its sub-diagram, to connect to.
 - **Mermaid import and export**: paste flowchart text (`A --> B{Paid?}`) and get
   a laid-out diagram, or copy a diagram out as text.
 - **Auto-layout ("Tidy up")**: arrange a diagram top-to-bottom or
   left-to-right with short lines.
 - **Swimlanes and containers**: labelled lanes or boxes that shapes sit in and
   move with.
-- **Several pages in one file**, with tabs (overlaps with sub-diagrams).
+- **Several pages in one file**, with tabs (sub-diagrams cover part of this).
 - **Smart guides for equal gaps** between shapes, and guides while resizing.
 - **Lines keep apart along the whole route**, not only at their ends.
 - **Format painter** (copy one shape's style to others) and **style presets /
